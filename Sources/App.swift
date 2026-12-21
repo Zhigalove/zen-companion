@@ -237,7 +237,13 @@ struct MainView: View {
     }.padding(26).frame(width: 440).onReceive(timer) { _ in if !model.busy { model.refresh() } }
   }
 }
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    true
+  }
+}
 struct ZenCompanionApp: App {
+  @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   var body: some Scene {
     WindowGroup("Zen Companion") { MainView() }.windowResizability(.contentSize).commands {
       CommandGroup(replacing: .newItem) {}

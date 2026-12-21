@@ -18,7 +18,9 @@ jobs:
           node Tests/settings_test.mjs
           node Tests/material_test.mjs
           node Tests/animeon_test.mjs
+          node Tests/alloha_test.mjs
           node Tests/cursor_test.mjs
+          node Tests/pip_double_click_test.mjs
       - name: Isolated installer tests
         run: python3 Tests/backend_test.py
       - name: Update signature tests

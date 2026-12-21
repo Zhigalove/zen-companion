@@ -782,6 +782,14 @@ findbar .findbar-container {
 :root:is([zen-compact-mode="true"], [inDOMFullscreen]):not([customizing]) #navigator-toolbox .zen-toolbar-background {
   display: none !important;
 }
+/* Fullscreen video: disable heavy multi-pass backdrop filters on hidden/passive chrome
+ * while keeping interactive overlays (tab sidebar on hover, open search bar) identical. */
+:root:is([inDOMFullscreen], [macOSNativeFullscreen]):not([customizing]) #navigator-toolbox:not(:is(:hover, :focus-within, [has-popup-menu], [movingtab], [zen-user-show])) #titlebar {
+  backdrop-filter: none !important;
+}
+:root:is([inDOMFullscreen], [macOSNativeFullscreen]) :is(findbar, #statuspanel > #statuspanel-label) {
+  backdrop-filter: none !important;
+}
 }
 
 /* PiP is a browser-owned chrome document, not part of the website. */

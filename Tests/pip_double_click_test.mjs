@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {attachPipDoubleClick} from '../Resources/Payload/video-companion/PipDoubleClick.sys.mjs';
+let enabled=true,clicks=0,button={click(){clicks++}},prevented=0,stopped=0,added=0;
+globalThis.Services={prefs:{getBoolPref:()=>enabled}};
+const listeners=new Map(),w={closed:false,document:{getElementById:id=>{assert.equal(id,'unpip');return button;}},addEventListener:(n,f,c)=>{listeners.set(n,f);if(n==='dblclick'){assert.equal(c,true);added++;}},removeEventListener:(n,f,c)=>{assert.equal(listeners.get(n),f);assert.equal(c,true);listeners.delete(n);}};
+attachPipDoubleClick(w);attachPipDoubleClick(w);assert.equal(added,1);
+const event=(id='controls',mouse=0)=>({button:mouse,target:{id},preventDefault(){prevented++},stopImmediatePropagation(){stopped++}});
+listeners.get('dblclick')(event());assert.equal(clicks,1);assert.equal(prevented,1);assert.equal(stopped,1,'native fullscreen handler is blocked');
+w.fullScreen=true;listeners.get('dblclick')(event());assert.equal(clicks,2,'already-fullscreen PiP returns too');
+for(const id of ['playpause','close','unpip','audio','scrubber'])listeners.get('dblclick')(event(id));
+listeners.get('dblclick')(event('controls',2));enabled=false;listeners.get('dblclick')(event());enabled=true;button.disabled=true;listeners.get('dblclick')(event());button=null;listeners.get('dblclick')(event());assert.equal(clicks,2);assert.equal(stopped,2,'controls, disabled mode and missing native action are not intercepted');
+listeners.get('unload')();assert.equal(listeners.has('dblclick'),false);
+console.log('PASS PiP double click: native return action, fullscreen suppression, controls, master toggle and cleanup');

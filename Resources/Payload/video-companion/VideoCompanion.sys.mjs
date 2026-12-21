@@ -1,3 +1,4 @@
+import {createPipLifecycle,sourceAlive,closeOrphanPlayer,registerPlayerSource,ensurePlayerCanClose,isRetired,retire} from 'resource://ultimate-glass-video/PipLifecycle.sys.mjs';
 import {fullscreenCursorFor as cursorFor} from 'resource://ultimate-glass-video/FullscreenCursor.sys.mjs';
 import {startPipPlacement} from 'resource://ultimate-glass-video/PipPlacement.sys.mjs';
 import {attachPageMenu} from 'resource://ultimate-glass-video/BrowserMenu.sys.mjs';
@@ -11,11 +12,17 @@ let launchInFlight = false;
 const automaticRequests=new WeakMap(),requestData=new WeakMap();
 const ownershipTrace={requests:0,matched:0,opens:0,registered:0};
 const nativeOpen=PictureInPicture.openPipWindow,nativeRequest=PictureInPicture.handlePictureInPictureRequest;
+const nativeCloseSingle=PictureInPicture.closeSinglePipWindow;
+
 PictureInPicture.openPipWindow=async function(parent,data){
  ownershipTrace.opens++;
- const player=await nativeOpen.call(this,parent,data);
  const request=requestData.get(data);
+ if(request?.cancelled)return null;
+ const player=await nativeOpen.call(this,parent,data);
+ if(!player)return null;
+ ensurePlayerCanClose(player);
  if(request){
+  if(request.cancelled){closeOrphanPlayer(player);return player;}
   const setup=player.setupPlayer;
   player.setupPlayer=function(...args){
    const result=setup.apply(this,args);player.setupPlayer=setup;
@@ -25,16 +32,46 @@ PictureInPicture.openPipWindow=async function(parent,data){
  }
  return player;
 };
+
 PictureInPicture.handlePictureInPictureRequest=async function(global,data){
  ownershipTrace.requests++;
- const browser=global.browsingContext.top.embedderElement,request=automaticRequests.get(browser);
- if(request){ownershipTrace.matched++;automaticRequests.delete(browser);requestData.set(data,request);}
- try{return await nativeRequest.call(this,global,data);}
+ const browser=global?.browsingContext?.top?.embedderElement;
+ if(!browser||!sourceAlive(browser)){
+  const request=browser?automaticRequests.get(browser):null;
+  if(request){request.cancelled=true;automaticRequests.delete(browser);}
+  return;
+ }
+ const request=automaticRequests.get(browser);
+ if(request){
+  if(request.cancelled){automaticRequests.delete(browser);return;}
+  ownershipTrace.matched++;automaticRequests.delete(browser);requestData.set(data,request);
+ }
+ try{
+  const player=await nativeRequest.call(this,global,data);
+  if(player&&browser)registerPlayerSource(player,browser);
+  return player;
+ }
  finally{requestData.delete(data);}
 };
+
+if(typeof nativeCloseSingle==='function'){
+ PictureInPicture.closeSinglePipWindow=async function(closeData){
+  let win=closeData?.actorRef?this.getWeakPipPlayer(closeData.actorRef):null;
+  try{return await nativeCloseSingle.call(this,closeData);}
+  finally{if(win&&!win.closed){try{win.close();}catch{}}}
+ };
+}
+
 export function attach(w) {
   if (controllers.has(w)) return controllers.get(w);
   const own = new Map(), sourceFrames = new WeakMap(), suppressed = new WeakSet(), closing = new WeakSet(), awaiting = new Map();
+  const lifecycle=createPipLifecycle(w,PictureInPicture,browser=>{
+    retire(browser);own.delete(browser);sourceFrames.delete(browser);
+    const request=awaiting.get(browser);
+    if(request)request.cancelled=true;
+    awaiting.delete(browser);
+    if(automaticRequests.get(browser)===request)automaticRequests.delete(browser);
+  });
   let nextAttempt = 0;
   let stopped = false, pending = false, generation = 0;
   const enabled = () => Services.prefs.getBoolPref(ENABLED, true);
@@ -49,6 +86,7 @@ export function attach(w) {
       if(automaticRequests.get(browser)===request)automaticRequests.delete(browser);
     }
     for (const [browser,player] of own) {
+      if(!sourceAlive(browser)){own.delete(browser);closeOrphanPlayer(player);continue;}
       if (player.closed) { own.delete(browser); suppressed.add(browser); continue; }
       if ((forceActive || !hidden()) && selected() === browser && !closing.has(player)) {
         closing.add(player);
@@ -65,6 +103,7 @@ export function attach(w) {
     focusRetry = w.setTimeout(()=>restore(),0);
   };
   async function check() {
+    lifecycle.sweep();
     if (stopped || !enabled()) return;
     const previous = lastSelected;
     lastSelected = selected();
@@ -73,7 +112,7 @@ export function attach(w) {
     if (!hidden()) { suppressed.delete(selected()); nextAttempt = 0; if (!departed) return; }
     if (pending || launchInFlight || Date.now() < nextAttempt) return;
     const browser = departed || selected();
-    if (!browser || browser.audioMuted || suppressed.has(browser)) return;
+    if (!browser || !sourceAlive(browser) || browser.audioMuted || suppressed.has(browser)) return;
     if (players().length || own.has(browser) || awaiting.has(browser)) return;
     nextAttempt = Date.now() + 5000;
     launchInFlight = true;
@@ -91,11 +130,12 @@ export function attach(w) {
         } catch {} // Internal documents and unloaded frames are ineligible.
       }
       candidates.sort((a,b)=>b.score-a.score);
-      if (!candidates.length || stopped || !enabled()) return;
+      if (!candidates.length || stopped || !enabled() || !sourceAlive(browser)) return;
       if (!hidden() && selected() === browser) return;
       const request={until:Date.now()+15000,register(player){
-        if(stopped)return;
+        if(stopped||this.cancelled||!sourceAlive(browser)){closeOrphanPlayer(player);return;}
         ownershipTrace.registered++;awaiting.delete(browser);own.set(browser,player);sourceFrames.set(browser,candidates[0].global);
+        registerPlayerSource(player,browser);
         restore();
       }};
       awaiting.set(browser,request);automaticRequests.set(browser,request);
@@ -109,12 +149,12 @@ export function attach(w) {
     finally { pending = false; launchInFlight = false; }
   }
   const tick = () => { check().catch(e=>console.error('[Ultimate Glass Video]',e)); };
-  const timer = w.setInterval(tick,750);
+  const timer = w.setInterval(tick,1500);
   for (const name of ['activate','deactivate','sizemodechange','occlusionstatechange']) w.addEventListener(name,tick);
   for(const name of ['activate','focus','pointerdown'])w.addEventListener(name,returnNow,true);
   w.gBrowser.tabContainer.addEventListener('TabSelect',returnNow,true);
   w.gBrowser.tabContainer.addEventListener('TabSelect',tick);
-  const controller = {check,status:()=>({ownershipTrace:{...ownershipTrace},owned:own.size,awaiting:awaiting.size,hidden:hidden(),applicationActive:applicationIsActive(),occluded:w.windowUtils.isWindowFullyOccluded,sourceSelected:[...own.keys()].includes(selected())}),stop(){stopped=true;awaiting.clear();generation++;w.clearInterval(timer);if(focusRetry)w.clearTimeout(focusRetry);for(const name of ['activate','focus','pointerdown'])w.removeEventListener(name,returnNow,true);w.gBrowser.tabContainer.removeEventListener('TabSelect',returnNow,true);for(const name of ['activate','deactivate','sizemodechange','occlusionstatechange'])w.removeEventListener(name,tick);w.gBrowser.tabContainer.removeEventListener('TabSelect',tick);}};
+  const controller = {check,status:()=>({ownershipTrace:{...ownershipTrace},owned:own.size,awaiting:awaiting.size,hidden:hidden(),applicationActive:applicationIsActive(),occluded:w.windowUtils.isWindowFullyOccluded,sourceSelected:[...own.keys()].includes(selected())}),stop(){stopped=true;lifecycle.stop();for(const request of awaiting.values())request.cancelled=true;awaiting.clear();generation++;w.clearInterval(timer);if(focusRetry)w.clearTimeout(focusRetry);for(const name of ['activate','focus','pointerdown'])w.removeEventListener(name,returnNow,true);w.gBrowser.tabContainer.removeEventListener('TabSelect',returnNow,true);for(const name of ['activate','deactivate','sizemodechange','occlusionstatechange'])w.removeEventListener(name,tick);w.gBrowser.tabContainer.removeEventListener('TabSelect',tick);}};
   w.addEventListener('unload',()=>controller.stop(),{once:true});
   controllers.set(w,controller);
   return controller;

@@ -30,33 +30,78 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
       this.stopPresentation();this.presentationObserved=video;
       this.presentationChanged=()=>{
         if(this.presentationTimer)return;
-        this.presentationTimer=this.contentWindow.setTimeout(()=>{this.presentationTimer=null;this.reportPresentation();},100);
+        this.presentationTimer=this.contentWindow.setTimeout(()=>{this.presentationTimer=null;this.reportPresentation();},250);
       };
       this.presentationResize=new this.contentWindow.ResizeObserver(this.presentationChanged);
       this.presentationResize.observe(video);
+      if(video.parentElement)this.presentationResize.observe(video.parentElement);
+      const playerRoot=video.closest('.html5-video-player, .video-layout, .aon-fs-ui, .allplay');
+      if(playerRoot&&playerRoot!==video.parentElement)this.presentationResize.observe(playerRoot);
       this.presentationAttrs=new this.contentWindow.MutationObserver(this.presentationChanged);
-      for(let el=video;el;el=el.parentElement||el.getRootNode()?.host){this.presentationAttrs.observe(el,{attributes:true,attributeFilter:['class','style']});this.presentationResize.observe(el);}
+      this.presentationAttrs.observe(video,{attributes:true,attributeFilter:['class','style']});
+      if(playerRoot)this.presentationAttrs.observe(playerRoot,{attributes:true,attributeFilter:['class','style','hidden']});
+      else if(video.parentElement)this.presentationAttrs.observe(video.parentElement,{attributes:true,attributeFilter:['class','style']});
+      this.playerUIEvent=()=>{this.schedulePlayerUISync();};
+      this.playerUIObserver=new this.contentWindow.MutationObserver(this.playerUIEvent);
+      if(playerRoot){
+        this.playerUIObserver.observe(playerRoot,{attributes:true,attributeFilter:['class','style','hidden'],subtree:true});
+        playerRoot.addEventListener('transitionend',this.playerUIEvent,true);
+        playerRoot.addEventListener('animationend',this.playerUIEvent,true);
+      }
+      this.observedPlayerRoot=playerRoot||null;
       this.contentWindow.addEventListener('resize',this.presentationChanged);
       this.contentWindow.addEventListener('scroll',this.presentationChanged,true);
+      for(const name of ['play','pause','ended'])video.addEventListener(name,this.playerUIEvent);
     }
     this.reportPresentation();
-    if(!this.playerUITimer)this.playerUITimer=this.contentWindow.setInterval(()=>this.syncPlayerUI(),80);
+    this.ensurePlayerUITimer();
     this.syncPlayerUI();
+  }
+  schedulePlayerUISync(){
+    if(this.document.hidden||this.playerUISyncPending)return;
+    this.playerUISyncPending=true;
+    this.playerUISyncTimer=this.contentWindow.setTimeout(()=>{
+      this.playerUISyncPending=false;
+      this.playerUISyncTimer=null;
+      this.syncPlayerUI();
+    },32);
+  }
+  ensurePlayerUITimer(){
+    const v=this.currentPlayerVideo();
+    const shouldPoll=!!v?.isConnected&&!v.paused&&!v.ended&&!this.document.hidden;
+    if(!shouldPoll){
+      if(this.playerUITimer){this.contentWindow.clearInterval(this.playerUITimer);this.playerUITimer=null;}
+      return;
+    }
+    if(!this.playerUITimer)this.playerUITimer=this.contentWindow.setInterval(()=>{
+      const cur=this.currentPlayerVideo();
+      if(this.document.hidden||!cur?.isConnected||cur.paused||cur.ended){this.ensurePlayerUITimer();return;}
+      this.syncPlayerUI(cur);
+    },500);
   }
   reportPresentation(){
     const v=this.presentationVideo?.get(),w=this.contentWindow;
     if(v?.isConnected&&!v.isCloningElementVisually){
       const r=v.getBoundingClientRect();
       const covers=r.width>=w.innerWidth-8&&r.height>=w.innerHeight-8&&Math.abs(r.x)<=8&&Math.abs(r.y)<=8;
-      this.sendAsyncMessage('VideoPresentation',{video:true,pageSized:covers,x:w.mozInnerScreenX+r.x,y:w.mozInnerScreenY+r.y,width:r.width,height:r.height});
-    }else this.sendAsyncMessage('VideoPresentation',{video:false,pageSized:false});
+      const x=w.mozInnerScreenX+r.x,y=w.mozInnerScreenY+r.y;
+      const key=`1:${covers?1:0}:${Math.round(x)}:${Math.round(y)}:${Math.round(r.width)}:${Math.round(r.height)}`;
+      if(key===this.lastPresentationKey)return;
+      this.lastPresentationKey=key;
+      this.sendAsyncMessage('VideoPresentation',{video:true,pageSized:covers,x,y,width:r.width,height:r.height});
+    }else{
+      if(this.lastPresentationKey==='0')return;
+      this.lastPresentationKey='0';
+      this.sendAsyncMessage('VideoPresentation',{video:false,pageSized:false});
+    }
   }
   playerElementVisible(el){
-    if(!el||!el.isConnected)return false;
+    if(!el||!el.isConnected||el.hidden)return false;
     const r=el.getBoundingClientRect();if(r.width<=0||r.height<=0)return false;
     for(let n=el;n;n=n.parentElement||n.getRootNode()?.host){
+      if(n.hidden)return false;
       const s=this.contentWindow.getComputedStyle(n);
-      if(n.hidden||s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'||Number(s.opacity)<=.01)return false;
+      if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'||Number(s.opacity)<=.01)return false;
     }
     return true;
   }
@@ -97,33 +142,48 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
     if(!v?.isConnected||!Services.prefs.getBoolPref('mod.zenliquid.video-companion.enabled',true)){this.stopPresentation();return;}
     const shadow=v.openOrClosedShadowRoot,controls=shadow?.querySelector('.videocontrols');
     let visible=false,source='video-css';
-    const youtube=v.closest('.html5-video-player'),ani=v.closest('.video-layout');
-    if(youtube?.querySelector('.ytp-chrome-bottom')){
-      source='youtube-controls';visible=!youtube.classList.contains('ytp-autohide')&&this.playerElementVisible(youtube.querySelector('.ytp-chrome-bottom'));
-    }else if(ani?.querySelector('.interface-top, .interface-bottom')){
-      source='aniliberty-controls';visible=[...ani.querySelectorAll('.interface-top, .interface-bottom')].some(el=>this.playerElementVisible(el));
-    }else if(v.matches('video.player-video')&&v.closest('.aon-fs-ui')?.querySelector(':scope > .bottom-0 button')){
-      // AnimeOn's own player fades its controls but keeps cursor:pointer
-      // on the video, including at the physical display edge.
-      source='animeon-controls';visible=this.playerElementVisible(v.closest('.aon-fs-ui').querySelector(':scope > .bottom-0'));
-    }else if(v.controls&&controls?.querySelector('.controlBar')){
-      source='native-controls';visible=this.playerElementVisible(controls.querySelector('.controlBar'));
+    const youtube=v.closest('.html5-video-player');
+    const ytBottom=youtube?.querySelector('.ytp-chrome-bottom');
+    if(ytBottom){
+      source='youtube-controls';visible=!youtube.classList.contains('ytp-autohide')&&this.playerElementVisible(ytBottom);
     }else{
-      // Okko publishes cursor:none on a sibling overlay, not on <video>.
-      // Read the actual page surface at the visible video's centre; do not
-      // depend on hashed site classes or the physical pointer's location.
-      source='player-surface-css';
-      const w=this.contentWindow,r=v.getBoundingClientRect();
-      const left=Math.max(0,r.left),right=Math.min(w.innerWidth,r.right);
-      const top=Math.max(0,r.top),bottom=Math.min(w.innerHeight,r.bottom);
-      if(right>left&&bottom>top){
-        const x=(left+right)/2,y=(top+bottom)/2;
-        let surface=this.document.elementFromPoint(x,y);
-        for(let i=0;surface&&surface!==v&&i<16;i++){
-          const shadow=surface.openOrClosedShadowRoot;
-          const next=shadow?.elementFromPoint?.(x,y);if(!next||next===surface)break;surface=next;
+      const ani=v.closest('.video-layout');
+      if(ani?.querySelector('.interface-top, .interface-bottom')){
+        source='aniliberty-controls';visible=[...ani.querySelectorAll('.interface-top, .interface-bottom')].some(el=>this.playerElementVisible(el));
+      }else{
+        const animeon=v.matches('video.player-video')?v.closest('.aon-fs-ui'):null;
+        if(animeon?.querySelector(':scope > .bottom-0 button')){
+          // AnimeOn's own player fades its controls but keeps cursor:pointer
+          // on the video, including at the physical display edge.
+          source='animeon-controls';visible=this.playerElementVisible(animeon.querySelector(':scope > .bottom-0'));
+        }else{
+          const allplay=v.closest('.allplay');
+          const allplayControls=allplay?.querySelector('.allplay__controls');
+          if(allplayControls){
+            // Alloha/Allplay hides its controls with a class, and only sets
+            // cursor:none for its own fullscreen, not in the host page's fullscreen.
+            source='allplay-controls';visible=!allplay.classList.contains('allplay--hide-controls')&&this.playerElementVisible(allplayControls);
+          }else if(v.controls&&controls?.querySelector('.controlBar')){
+            source='native-controls';visible=this.playerElementVisible(controls.querySelector('.controlBar'));
+          }else{
+            // Okko publishes cursor:none on a sibling overlay, not on <video>.
+            // Read the actual page surface at the visible video's centre; do not
+            // depend on hashed site classes or the physical pointer's location.
+            source='player-surface-css';
+            const w=this.contentWindow,r=v.getBoundingClientRect();
+            const left=Math.max(0,r.left),right=Math.min(w.innerWidth,r.right);
+            const top=Math.max(0,r.top),bottom=Math.min(w.innerHeight,r.bottom);
+            if(right>left&&bottom>top){
+              const x=(left+right)/2,y=(top+bottom)/2;
+              let surface=this.document.elementFromPoint(x,y);
+              for(let i=0;surface&&surface!==v&&i<16;i++){
+                const shadow=surface.openOrClosedShadowRoot;
+                const next=shadow?.elementFromPoint?.(x,y);if(!next||next===surface)break;surface=next;
+              }
+              visible=!!surface&&w.getComputedStyle(surface).cursor!=='none';
+            }
+          }
         }
-        visible=!!surface&&w.getComputedStyle(surface).cursor!=='none';
       }
     }
     this.playerUIState={visible,source};
@@ -140,14 +200,25 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
   stopPresentation(){
     if(this.playerUITimer)this.contentWindow.clearInterval(this.playerUITimer);
     this.playerUITimer=null;
+    if(this.playerUISyncTimer)this.contentWindow.clearTimeout(this.playerUISyncTimer);
+    this.playerUISyncTimer=null;this.playerUISyncPending=false;
     this.playerUIControls?.removeAttribute('data-ultimate-player-ui');
     this.playerUIControls=null;this.playerUIState=null;
     this.cursorControls?.removeAttribute('data-ultimate-cursor-hidden');this.cursorControls=null;
     this.releasePipVisibility();
     this.presentationResize?.disconnect();this.presentationAttrs?.disconnect();
+    this.playerUIObserver?.disconnect();this.playerUIObserver=null;
+    if(this.observedPlayerRoot&&this.playerUIEvent){
+      this.observedPlayerRoot.removeEventListener('transitionend',this.playerUIEvent,true);
+      this.observedPlayerRoot.removeEventListener('animationend',this.playerUIEvent,true);
+    }
+    if(this.presentationObserved&&this.playerUIEvent){
+      for(const name of ['play','pause','ended'])this.presentationObserved.removeEventListener(name,this.playerUIEvent);
+    }
+    this.observedPlayerRoot=null;this.playerUIEvent=null;
     if(this.presentationChanged){this.contentWindow.removeEventListener('resize',this.presentationChanged);this.contentWindow.removeEventListener('scroll',this.presentationChanged,true);}
     if(this.presentationTimer)this.contentWindow.clearTimeout(this.presentationTimer);
-    this.presentationTimer=null;this.presentationObserved=null;
+    this.presentationTimer=null;this.presentationObserved=null;this.lastPresentationKey=null;
   }
   readCursor(point){
     const w=this.contentWindow,rawX=point.x-w.mozInnerScreenX,rawY=point.y-w.mozInnerScreenY;
@@ -167,9 +238,11 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
     if(node.localName==='iframe'||node.localName==='frame')child=node.browsingContext?.id||null;
     let css=w.getComputedStyle(node).cursor;
     const v=this.currentPlayerVideo();
-    if(v?.isConnected&&v.matches('video.player-video')&&v.closest('.aon-fs-ui')?.contains(node)){
+    const animeon=v?.isConnected&&v.matches('video.player-video')?v.closest('.aon-fs-ui'):null;
+    const allplay=v?.isConnected?v.closest('.allplay'):null;
+    if(animeon?.contains(node)||allplay?.contains(node)){
       const r=v.getBoundingClientRect(),ui=this.syncPlayerUI();
-      if(x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom&&ui?.source==='animeon-controls'&&!ui.visible)css='none';
+      if(x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom&&(ui?.source==='animeon-controls'||ui?.source==='allplay-controls')&&!ui.visible)css='none';
     }
     return {inside:true,css:css.includes('url(')?'custom':css,child};
   }
@@ -275,7 +348,10 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
   }
   handleEvent(event) {
     const d=this.document,w=this.contentWindow;
-    if(event.type==='visibilitychange')this.syncPlayerUI();
+    if(event.type==='visibilitychange'||event.type==='play'||event.type==='pause'||event.type==='ended'){
+      if(this.presentationObserved?.isConnected)this.ensurePlayerUITimer();
+      this.syncPlayerUI();
+    }
     if(['play','loadedmetadata','DOMContentLoaded','pageshow'].includes(event.type))this.watchPresentation(event.target);
     if(event.type==='pagehide'){this.stopPresentation();this.sendAsyncMessage('VideoPresentation',{video:false,pageSized:false});}
     if(event.type==='fullscreenchange'||event.type==='pagehide')this.fullscreenVideo=null;

@@ -1,6 +1,6 @@
 // Mirror the page's effective CSS cursor; never invent a player inactivity timer.
 import {nativeCursor,pointerLocation,applicationIsActive,nativeCursorStatus,pointerOverKeyWindow} from 'resource://ultimate-glass-video/NativeCursor.sys.mjs';
-const controllers=new WeakMap(),PREF='mod.zenliquid.video-companion.enabled';
+const controllers=new WeakMap(),PREF='mod.zenliquid.video-companion.enabled',DEBUG_PREF='mod.zenliquid.video-companion.debug';
 export function fullscreenCursorFor(w){
  if(controllers.has(w))return controllers.get(w);
  const root=w.document.documentElement,media=new Map();
@@ -11,10 +11,11 @@ export function fullscreenCursorFor(w){
  function frames(){return w.gBrowser.selectedBrowser.browsingContext.getAllBrowsingContextsInSubtree();}
  function eachFrame(fn){for(const bc of frames())try{const g=bc.currentWindowGlobal;if(g)fn(g.getActor('UltimateGlassVideo'));}catch{}}
  function prune(){for(const [g] of media)try{if(g.isClosed||g.browsingContext.top.embedderElement!==w.gBrowser.selectedBrowser)media.delete(g);}catch{media.delete(g);}}
- const records=[],until=Date.now()+15*60*1000;let logTimer=0,diagnosticKey='';
+ const records=[];let logTimer=0,diagnosticKey='';
+ const debug=()=>{try{return Services.prefs.getBoolPref(DEBUG_PREF,false);}catch{return false;}};
  const path=Services.dirsvc.get('ProfD',Ci.nsIFile).path+'/ultimate-cursor-diagnostics.json';
  function record(reason){
-  if(closed||Date.now()>until)return;
+  if(closed||!debug())return;
   records.push({time:Date.now(),reason,hidden,foreground:foreground(),mediaFrames:media.size,css:lastPolicy?.css||null,pip:lastPolicy?.pip||null,error:lastPolicy?.error||null,native:nativeCursorStatus()});if(records.length>32)records.shift();
   if(!logTimer)logTimer=w.setTimeout(()=>{logTimer=0;IOUtils.writeJSON(path,{version:'2.3.51',controller:'css-cursor-sync',records:[...records]}).catch(e=>console.error('[Ultimate Glass cursor]',e));},500);
  }
@@ -55,7 +56,7 @@ export function fullscreenCursorFor(w){
  }
  async function poll(){
   if(closed)return;
-  if(!enabled()||!media.size||!foreground()){epoch++;setHidden(false);return;}
+  if(!enabled()||!media.size||!context||!foreground()){epoch++;setHidden(false);return;}
   const point=pointerLocation();
   if(!point||!insideContent(point)){epoch++;setHidden(false);lastPoint=point;return;}
   if(lastPoint&&(point.x!==lastPoint.x||point.y!==lastPoint.y)){epoch++;setHidden(false);}
@@ -65,7 +66,7 @@ export function fullscreenCursorFor(w){
   try{
    const contexts=frames();let bc=browser.browsingContext,policy=null;
    for(let depth=0;depth<16&&bc?.currentWindowGlobal;depth++){
-    policy=await bc.currentWindowGlobal.getActor('UltimateGlassVideo').sendQuery('CursorPolicy',{...point,cursorHidden:hidden,diagnostics:Date.now()<until});
+    policy=await bc.currentWindowGlobal.getActor('UltimateGlassVideo').sendQuery('CursorPolicy',{...point,cursorHidden:hidden,diagnostics:debug()});
     if(!policy?.inside)break;
     if(!policy.child)break;
     bc=contexts.find(c=>c.id===policy.child);
@@ -73,18 +74,18 @@ export function fullscreenCursorFor(w){
    }
    const current=pointerLocation();
    if(closed||stamp!==epoch||browser!==w.gBrowser.selectedBrowser||!foreground()||!enabled()||!current||current.x!==point.x||current.y!==point.y)return;
-   if(Date.now()<until){const key=JSON.stringify(policy?.pip||null);if(key!==diagnosticKey){diagnosticKey=key;lastPolicy=policy;record('pip-sync-state');}}
+   if(debug()){const key=JSON.stringify(policy?.pip||null);if(key!==diagnosticKey){diagnosticKey=key;lastPolicy=policy;record('pip-sync-state');}}
    lastPolicy=policy;setHidden(insideContent(current)&&!!policy?.inside&&policy.css==='none');
   }catch(e){const message=String(e);if(lastPolicy?.error!==message){lastPolicy={css:'unavailable',error:message};record('policy-error');}setHidden(false);}
   finally{inFlight=false;}
  }
  function sync(){
   prune();
-  const active=enabled()&&media.size>0;
-  if(active&&!watch)watch=w.setInterval(()=>{poll();},80);
-  if(!active){if(watch)w.clearInterval(watch);watch=0;epoch++;setHidden(false);}
   const next=enabled()&&(root.hasAttribute('inDOMFullscreen')||!!w.document.fullscreenElement||[...media.values()].some(d=>d.pageSized));
   if(next!==context){context=next;eachFrame(a=>a.sendAsyncMessage('FullscreenContext',{active:context}));}
+  const active=enabled()&&media.size>0&&context&&!w.document.hidden;
+  if(active&&!watch)watch=w.setInterval(()=>{if(foreground())poll();},250);
+  if(!active){if(watch)w.clearInterval(watch);watch=0;epoch++;setHidden(false);}
   poll();
  }
  function input(){epoch++;setHidden(false);poll();}
@@ -93,6 +94,7 @@ export function fullscreenCursorFor(w){
  for(const n of ['mousemove','pointerdown','keydown'])w.addEventListener(n,input,true);
  for(const n of ['activate','deactivate'])w.addEventListener(n,focus,true);
  w.addEventListener('fullscreenchange',sync,true);
+ w.document.addEventListener?.('visibilitychange',sync,true);
  const popupChanged=e=>{if(e.target.ownerDocument===w.document)input();};
  for(const n of ['popupshowing','popupshown','popuphiding','popuphidden'])w.addEventListener(n,popupChanged,true);
  const probe=()=>{media.clear();epoch++;setHidden(false);sync();eachFrame(a=>a.sendAsyncMessage('WatchPresentation'));};
@@ -103,6 +105,6 @@ export function fullscreenCursorFor(w){
   },activity:input,state(global){if(context)try{global.getActor('UltimateGlassVideo').sendAsyncMessage('CursorIdle',{idle:hidden});}catch{}},
   status:()=>({controller:'css-cursor-sync',independentIdleTimer:false,mediaFrames:media.size,idle:hidden,lastPolicy,foreground:foreground(),parentFullscreen:context,native:nativeCursorStatus()})};
  controllers.set(w,controller);
- w.addEventListener('unload',()=>{closed=true;epoch++;if(watch)w.clearInterval(watch);if(logTimer)w.clearTimeout(logTimer);setHidden(false);observer.disconnect();Services.prefs.removeObserver(PREF,probe);for(const n of ['mousemove','pointerdown','keydown'])w.removeEventListener(n,input,true);for(const n of ['activate','deactivate'])w.removeEventListener(n,focus,true);w.removeEventListener('fullscreenchange',sync,true);for(const n of ['popupshowing','popupshown','popuphiding','popuphidden'])w.removeEventListener(n,popupChanged,true);w.gBrowser.tabContainer.removeEventListener('TabSelect',probe);},{once:true});
+ w.addEventListener('unload',()=>{closed=true;epoch++;if(watch)w.clearInterval(watch);if(logTimer)w.clearTimeout(logTimer);setHidden(false);observer.disconnect();Services.prefs.removeObserver(PREF,probe);for(const n of ['mousemove','pointerdown','keydown'])w.removeEventListener(n,input,true);for(const n of ['activate','deactivate'])w.removeEventListener(n,focus,true);w.removeEventListener('fullscreenchange',sync,true);w.document.removeEventListener?.('visibilitychange',sync,true);for(const n of ['popupshowing','popupshown','popuphiding','popuphidden'])w.removeEventListener(n,popupChanged,true);w.gBrowser.tabContainer.removeEventListener('TabSelect',probe);},{once:true});
  record('loaded');probe();return controller;
 }

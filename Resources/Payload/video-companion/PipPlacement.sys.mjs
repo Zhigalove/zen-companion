@@ -1,4 +1,6 @@
+import {attachPipDoubleClick} from 'resource://ultimate-glass-video/PipDoubleClick.sys.mjs';
 import {primaryMouseDown} from 'resource://ultimate-glass-video/NativeCursor.sys.mjs';
+import {ensurePlayerCanClose} from 'resource://ultimate-glass-video/PipLifecycle.sys.mjs';
 const manager=Cc['@mozilla.org/gfx/screenmanager;1'].getService(Ci.nsIScreenManager);
 const attached=new WeakSet();let started=false;
 export function constrainRect(rect,area,gap=8){
@@ -25,8 +27,11 @@ export function glidePosition(start,target,progress){
  const t=Math.max(0,Math.min(1,progress));return start+(target-start)*(1-Math.pow(1-t,3));
 }
 export function attachPip(w){
- if(attached.has(w)||w.document.documentElement.getAttribute('windowtype')!=='Toolkit:PictureInPicture')return;
- attached.add(w);let last='',dirty=true,frame=0;
+ if(attached.has(w)||w.document?.documentElement?.getAttribute('windowtype')!=='Toolkit:PictureInPicture')return;
+ attached.add(w);
+ attachPipDoubleClick(w);
+ ensurePlayerCanClose(w);
+ let last='',dirty=true,frame=0;
  const enabled=()=>!w.closed&&!w.fullScreen&&Services.prefs.getBoolPref('mod.zenliquid.video-companion.enabled',true);
  const reduced=()=>w.matchMedia('(prefers-reduced-motion: reduce)').matches;
  const stop=()=>{if(frame)w.cancelAnimationFrame(frame);frame=0;};
@@ -48,6 +53,7 @@ export function attachPip(w){
   frame=w.requestAnimationFrame(step);
  }
  const tick=()=>{
+  if(w.closed){stop();w.clearInterval(timer);return;}
   if(!enabled()||frame)return;
   const current=key(rect(w));if(current!==last){last=current;dirty=true;}
   if(!dirty)return;
