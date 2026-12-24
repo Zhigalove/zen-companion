@@ -24,8 +24,10 @@ struct Preferences: Codable {
   var enabled = true
   var transparency = 40
   var appearance: String? = nil
+  var autoApply: Bool? = nil
   var revision = UUID().uuidString
   var testedZen: [TestedZen] = []
+  var autoApplyEnabled: Bool { autoApply ?? true }
 }
 struct ManagerConfig: Codable {
   var profile: String
@@ -154,6 +156,7 @@ final class Backend {
     var s = value
     s.transparency = Int((Double(s.transparency) / 10).rounded()) * 10
     s.appearance = ["light", "dark", "system"].contains(s.appearance ?? "") ? s.appearance : "system"
+    s.autoApply = value.autoApply ?? true
     s.revision = UUID().uuidString
     s.testedZen = preferences().testedZen
     for z in try compatibility.testedZen where !s.testedZen.contains(where: { $0.version == z.version && $0.buildID == z.buildID }) { s.testedZen.append(z) }
@@ -435,12 +438,14 @@ final class Backend {
       excess -= 1
     }
   }
+  var isZenRunning: Bool {
+    NSWorkspace.shared.runningApplications.contains(where: {
+      $0.bundleIdentifier == "app.zen-browser.zen"
+        && $0.bundleURL?.resolvingSymlinksInPath().path == zen.resolvingSymlinksInPath().path
+    })
+  }
   func restoreLast() throws {
-    guard
-      !NSWorkspace.shared.runningApplications.contains(where: {
-        $0.bundleIdentifier == "app.zen-browser.zen"
-          && $0.bundleURL?.resolvingSymlinksInPath().path == zen.resolvingSymlinksInPath().path
-      })
+    guard !isZenRunning
     else { throw UGError(message: "Перед восстановлением полностью закройте Zen через ⌘Q.") }
     let b = try readJSON([String: String].self, base.appendingPathComponent("last-backup.json"))
     guard let path = b["path"] else { return }
@@ -454,6 +459,10 @@ final class Backend {
     let data: [String: Any] = [
       "Label": "local.zen-companion.manager", "ProgramArguments": [binary, "--guard"],
       "RunAtLoad": true, "StartInterval": 30, "ProcessType": "Background", "LowPriorityIO": true,
+      "WatchPaths": [
+        zen.appendingPathComponent("Contents/Info.plist").path,
+        zen.appendingPathComponent("Contents/Resources/application.ini").path,
+      ],
     ]
     try fm.createDirectory(at: agent.deletingLastPathComponent(), withIntermediateDirectories: true)
     try PropertyListSerialization.data(fromPropertyList: data, format: .xml, options: 0).write(
@@ -484,7 +493,11 @@ final class Backend {
   }
   func checkedGuard() throws -> Report {
     let c = try check()
-    if c.status == "blocked" || c.status == "update-ready" {
+    if c.status == "blocked" {
+      try writeJSON(c, base.appendingPathComponent("manager-status.json"))
+      return c
+    }
+    if c.status == "update-ready", !preferences().autoApplyEnabled {
       try writeJSON(c, base.appendingPathComponent("manager-status.json"))
       return c
     }
@@ -498,11 +511,19 @@ final class Backend {
     let res = zen.appendingPathComponent("Contents/Resources")
     let cfg = payload.appendingPathComponent("video-companion/ultimate-video.cfg")
     let prefs = payload.appendingPathComponent("video-companion/ultimate-video-prefs.js")
-    if (try? Data(contentsOf: res.appendingPathComponent("ultimate-video.cfg")))
-      == (try Data(contentsOf: cfg)),
-      (try? Data(contentsOf: res.appendingPathComponent("defaults/pref/ultimate-video.js")))
-        == (try Data(contentsOf: prefs))
-    {
+    let cfgData = try Data(contentsOf: cfg)
+    let prefsData = try Data(contentsOf: prefs)
+    let loaderMatches =
+      (try? Data(contentsOf: res.appendingPathComponent("ultimate-video.cfg"))) == cfgData
+      && (try? Data(contentsOf: res.appendingPathComponent("defaults/pref/ultimate-video.js")))
+        == prefsData
+    if loaderMatches {
+      if c.status == "update-ready" {
+        try checkAPIs()
+        _ = try backup()
+        try savePreferences(preferences(), applyingCurrentBuild: true)
+        pruneBackups()
+      }
       try writeJSON(
         Report(status: "healthy", message: "Проверка пройдена", version: c.version),
         base.appendingPathComponent("manager-status.json"))
@@ -530,14 +551,21 @@ final class Backend {
     }
     guard
       Date().timeIntervalSince1970 - (Double(old["since"] ?? "") ?? Date().timeIntervalSince1970)
-        > 20
+        > 5
     else { return Report(status: "waiting", message: "Ожидание завершения обновления Zen") }
     try checkAPIs()
     _ = try backup()
     try repairLoader()
+    if c.status == "update-ready" {
+      try savePreferences(preferences(), applyingCurrentBuild: true)
+    }
     pruneBackups()
     let r = Report(
-      status: "repaired", message: "Загрузчик восстановлен. Перезапустите Zen", version: c.version,
+      status: "repaired",
+      message: c.status == "update-ready"
+        ? "Применено к Zen \(c.version ?? ""). Перезапустите Zen"
+        : "Загрузчик восстановлен. Перезапустите Zen",
+      version: c.version,
       restartRequired: true)
     try writeJSON(r, base.appendingPathComponent("manager-status.json"))
     return r
@@ -545,11 +573,7 @@ final class Backend {
 }
 extension Backend {
   func uninstall() throws {
-    guard
-      !NSWorkspace.shared.runningApplications.contains(where: {
-        $0.bundleIdentifier == "app.zen-browser.zen"
-          && $0.bundleURL?.resolvingSymlinksInPath().path == zen.resolvingSymlinksInPath().path
-      })
+    guard !isZenRunning
     else { throw UGError(message: "Перед удалением полностью закройте Zen через ⌘Q.") }
     try validateProfile()
     let b = try backup()

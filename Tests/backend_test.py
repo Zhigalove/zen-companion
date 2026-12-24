@@ -34,12 +34,24 @@ assert (profile/'prefs.js').read_bytes()==before['prefs.js'];assert 'unrelated m
 run('--set','60','--enabled','false');assert json.loads((profile/'ultimate-glass-settings.json').read_text())['enabled'] is False
 assert json.loads(run('--status').stdout)['restartRequired']
 migration_backup=(base/'last-backup.json').read_bytes()
-# New Zen can be explicitly applied without claiming it was release-tested.
+# New Zen waits for manual apply when auto-apply is disabled.
 info=app/'Contents/Info.plist';original=info.read_bytes();meta=plistlib.loads(original);meta['CFBundleShortVersionString']='99.0';info.write_bytes(plistlib.dumps(meta))
+run('--auto-apply','false')
 assert json.loads(run('--guard').stdout)['status']=='update-ready'
-run('--install')
+# With auto-apply enabled (default), guard verifies APIs and applies when loader matches.
+run('--auto-apply','true')
+res_auto=json.loads(run('--guard').stdout)
+assert res_auto['status'] not in ('update-ready','blocked'),res_auto
 assert any(z['version']=='99.0' for z in json.loads((profile/'ultimate-glass-settings.json').read_text())['testedZen'])
 assert json.loads(run('--status').stdout)['status']!='blocked'
+# Incompatible omni.ja on a new Zen version is blocked without approving it.
+meta['CFBundleShortVersionString']='99.1';info.write_bytes(plistlib.dumps(meta))
+(res/'omni.ja').unlink();(res/'omni.ja').write_bytes(b'invalid archive')
+assert json.loads(run('--guard').stdout)['status']=='blocked'
+assert not any(z['version']=='99.1' for z in json.loads((profile/'ultimate-glass-settings.json').read_text())['testedZen'])
+(res/'omni.ja').write_bytes(archive)
+assert json.loads(run('--guard').stdout)['status'] not in ('update-ready','blocked')
+assert any(z['version']=='99.1' for z in json.loads((profile/'ultimate-glass-settings.json').read_text())['testedZen'])
 info.write_bytes(original)
 run('--restore')
 (base/'last-backup.json').write_bytes(migration_backup)

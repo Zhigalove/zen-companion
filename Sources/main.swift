@@ -8,7 +8,8 @@ func argument(_ flag: String) -> String? {
 }
 if args.contains(
   where: [
-    "--verify-update", "--guard", "--status", "--install", "--set", "--restore", "--uninstall",
+    "--verify-update", "--guard", "--status", "--install", "--set", "--auto-apply", "--restore",
+    "--uninstall",
   ].contains)
 {
   do {
@@ -29,14 +30,17 @@ if args.contains(
       try backend.install()
       if args.contains("--install-guard") { try backend.installGuard() }
     }
-    if let value = argument("--set") {
-      guard let n = Int(value), (0...100).contains(n) else {
-        throw UGError(message: "Прозрачность должна быть от 0 до 100")
-      }
+    if args.contains("--set") || args.contains("--auto-apply") {
       var s = backend.preferences()
-      s.transparency = n
+      if let value = argument("--set") {
+        guard let n = Int(value), (0...100).contains(n) else {
+          throw UGError(message: "Прозрачность должна быть от 0 до 100")
+        }
+        s.transparency = n
+      }
       if let mode = argument("--appearance") { s.appearance = mode }
       if let on = argument("--enabled") { s.enabled = on == "true" }
+      if let auto = argument("--auto-apply") { s.autoApply = auto == "true" }
       try backend.savePreferences(s)
     }
     if args.contains("--restore") { try backend.restoreLast() }
@@ -44,7 +48,8 @@ if args.contains(
     let r = try args.contains("--guard") ? backend.guardOnce() : backend.report()
     print(String(decoding: try JSONEncoder().encode(r), as: UTF8.self))
     if args.contains("--guard"), argument("--base") == nil,
-      r.status == "blocked" || r.status == "permission" || r.status == "repaired"
+      r.status == "blocked" || r.status == "permission"
+        || (r.status == "repaired" && backend.isZenRunning)
     {
       let marker = backend.base.appendingPathComponent("conflict-notified.json")
       let old = try? readJSON(Report.self, marker)

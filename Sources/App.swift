@@ -87,6 +87,32 @@ import SwiftUI
       }
     }
   }
+  func restartZen() {
+    busy = true
+    error = nil
+    Task {
+      let running = NSWorkspace.shared.runningApplications.filter {
+        $0.bundleIdentifier == "app.zen-browser.zen"
+          && $0.bundleURL?.resolvingSymlinksInPath().path
+            == backend.zen.resolvingSymlinksInPath().path
+      }
+      for app in running { _ = app.terminate() }
+      let deadline = Date().addingTimeInterval(15)
+      while Date() < deadline && backend.isZenRunning {
+        try? await Task.sleep(for: .milliseconds(250))
+      }
+      if backend.isZenRunning {
+        self.error = "Не удалось автоматически закрыть Zen. Закройте его через ⌘Q и откройте снова."
+      } else {
+        do {
+          _ = try await NSWorkspace.shared.openApplication(
+            at: backend.zen, configuration: NSWorkspace.OpenConfiguration())
+        } catch { self.error = error.localizedDescription }
+      }
+      refresh()
+      busy = false
+    }
+  }
   func chooseProfile() {
     let p = NSOpenPanel()
     p.canChooseDirectories = true
@@ -161,6 +187,15 @@ struct MainView: View {
         Toggle("Улучшения", isOn: $model.settings.enabled).toggleStyle(.switch).onChange(
           of: model.settings.enabled
         ) { _, _ in model.save() }
+        Toggle(
+          "Автоприменение после обновления Zen",
+          isOn: Binding(
+            get: { model.settings.autoApplyEnabled },
+            set: {
+              model.settings.autoApply = $0
+              model.save()
+            })
+        ).toggleStyle(.switch)
         Picker("Тема", selection: Binding(
           get: { model.settings.appearance ?? "system" },
           set: { model.settings.appearance = $0; model.save() }
@@ -229,8 +264,20 @@ struct MainView: View {
         Button(
           model.update != nil
             ? "Обновить Zen Companion"
-            : model.report.status == "update-ready" ? "Применить к новой версии Zen" : model.isInstalled ? "Обновить улучшения" : "Установить улучшения"
-        ) { if model.update != nil { model.installUpdate() } else { model.install() } }.buttonStyle(
+            : model.report.restartRequired
+              ? "Перезапустить Zen"
+              : model.report.status == "update-ready"
+                ? "Применить к новой версии Zen"
+                : model.isInstalled ? "Обновить улучшения" : "Установить улучшения"
+        ) {
+          if model.update != nil {
+            model.installUpdate()
+          } else if model.report.restartRequired {
+            model.restartZen()
+          } else {
+            model.install()
+          }
+        }.buttonStyle(
           .borderedProminent
         ).disabled(model.busy || (model.report.status == "blocked" && model.update == nil))
       }
