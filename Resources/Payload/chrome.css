@@ -1,5 +1,5 @@
 @media not -moz-pref("mod.zenliquid.app-disabled") {
-/* Ultimate Liquid Glass 2.3.56. Browser chrome only; no website styles.
+/* Ultimate Liquid Glass 2.3.57. Browser chrome only; no website styles.
  * CSS interpretation of Apple's material hierarchy, not native AppKit Liquid Glass.
  */
 @-moz-document url-prefix("chrome://browser/content/browser"), url("chrome://global/content/pictureinpicture/player.xhtml") {
@@ -31,21 +31,31 @@
   }
 }
 :root {
-  /* One setting: material opacity. Its palette follows the selected appearance. */
-  --lg-canvas: light-dark(#f3f6fc, #1c1d22);
-  --lg-tint: light-dark(#f3f6fc, #252932);
-  --lg-fill: color-mix(in srgb, var(--lg-tint) max(4%, calc(100% - var(--lg-transparency) * 1.285714)), transparent);
+  /* One setting: material opacity. Pinned native vibrancy and floating CSS surfaces
+   * share the exact same base tint so every step from 0% to 100% stays matched.
+   * Light mode lifts dark backdrops (contrast + brightness) so floating glass stays
+   * clean and airy even over pure-black websites. */
+  --lg-canvas: light-dark(#eef2f9, #272b35);
+  --lg-tint: var(--lg-canvas);
+  --lg-glass-range: .56;
+  --lg-fill: color-mix(in srgb, var(--lg-tint) calc(100% - var(--lg-transparency) * var(--lg-glass-range)), transparent);
   --lg-surface: linear-gradient(145deg, #ffffff05, #ffffff00 42%), linear-gradient(var(--lg-fill), var(--lg-fill));
   --lg-text: light-dark(#171a21, #f5f6fa);
-  --lg-edge: light-dark(#0000000a, #ffffff0a);
-  --lg-shadow: 0 8px 24px #00000014, 0 1px 4px #0000000a;
-  --lg-filter: blur(22px) saturate(110%);
+  --lg-edge: light-dark(#ffffff55, #ffffff12);
+  --lg-shadow: 0 8px 24px #0000001c, 0 1px 4px #00000010;
+  --lg-filter: blur(36px) contrast(.40) saturate(235%) brightness(1.34);
   --lg-hover: light-dark(#0000000d, #ffffff15);
-  --lg-selected: light-dark(#ffffff70, #ffffff14);
+  --lg-selected: light-dark(#ffffff48, #ffffff14);
+}
+@media ((-moz-pref("mod.zenliquid.appearance", "dark")) or ((-moz-system-dark-theme) and (not -moz-pref("mod.zenliquid.appearance", "light")))) {
+  :root {
+    --lg-glass-range: .50;
+    --lg-filter: blur(36px) saturate(165%) contrast(.92) brightness(1.06);
+  }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root {
-    --lg-fill: light-dark(#f3f6fc, #24262c);
+    --lg-fill: var(--lg-canvas);
     --lg-filter: none;
     --lg-edge: light-dark(#5c6068, #b9bdc7);
   }
@@ -240,13 +250,10 @@ zen-library .zen-browser-grain { display: none !important; }
   box-shadow: none !important;
 }
 /* Navigation must stay readable even above a black/white page at the maximum
- * transparency setting. Pair the local material with local text tokens rather
- * than inheriting the workspace's foreground over arbitrary page pixels. */
+ * transparency setting. Match native macOS vibrancy density and blur depth. */
 #navigator-toolbox {
   --lg-text: light-dark(#19212c, #f3f5f9);
-  --lg-nav-tint: light-dark(#f3f6fc, #252932);
-  --lg-filter: blur(9px) saturate(130%) contrast(.6) brightness(calc(226.6667% - var(--lg-transparency) * .666667));
-  --lg-fill: color-mix(in srgb, var(--lg-nav-tint) max(4%, calc(100% - var(--lg-transparency) * 1.285714)), transparent);
+  --lg-nav-tint: var(--lg-tint);
   --lg-surface: linear-gradient(var(--lg-fill), var(--lg-fill));
   --lg-selected: color-mix(in srgb, light-dark(#dce4ef, #7487a4) calc(66% - var(--lg-transparency) * .24), transparent);
   --toolbox-textcolor: var(--lg-text) !important;
@@ -256,9 +263,6 @@ zen-library .zen-browser-grain { display: none !important; }
   --lwt-text-color: var(--lg-text) !important;
   --toolbarbutton-icon-fill: var(--lg-text) !important;
   color: var(--lg-text) !important;
-}
-@media ((-moz-pref("mod.zenliquid.appearance", "dark")) or ((-moz-system-dark-theme) and (not -moz-pref("mod.zenliquid.appearance", "light")))) {
-  #navigator-toolbox { --lg-filter: blur(9px) saturate(130%) contrast(.75) brightness(calc(23.3333% + var(--lg-transparency) * .666667)); }
 }
 #navigator-toolbox :is(label, .toolbarbutton-text, .tab-group-label) {
   color: var(--lg-text) !important;
@@ -313,16 +317,11 @@ zen-library .zen-browser-grain { display: none !important; }
 }
 /* Only the expanded search/results surface floats above navigation. */
 #urlbar:is([open], [breakout-extend="true"]) .urlbar-background {
-  background: color-mix(in srgb, light-dark(#f3f6fc, #252932) max(4%, calc(100% - var(--lg-transparency) * 1.285714)), transparent) !important;
-  backdrop-filter: blur(9px) saturate(130%) contrast(.6) brightness(calc(226.6667% - var(--lg-transparency) * .666667)) !important;
+  background: var(--lg-fill) !important;
+  backdrop-filter: var(--lg-filter) !important;
   border: 0 !important;
   border-radius: 18px !important;
   box-shadow: var(--lg-shadow) !important;
-}
-@media ((-moz-pref("mod.zenliquid.appearance", "dark")) or ((-moz-system-dark-theme) and (not -moz-pref("mod.zenliquid.appearance", "light")))) {
-  #urlbar:is([open], [breakout-extend="true"]) .urlbar-background {
-    backdrop-filter: blur(9px) saturate(130%) contrast(.75) brightness(calc(23.3333% + var(--lg-transparency) * .666667)) !important;
-  }
 }
 /* Text surfaces use a coherent foreground/background pair, never the page's
  * local brightness. Firefox's selected-result tokens must change with the fill. */
@@ -485,39 +484,43 @@ panel input::placeholder, panel textarea::placeholder {
   #navigator-toolbox {
     --lg-floating-card: linear-gradient(
       180deg,
-      light-dark(rgba(255, 255, 255, .84), rgba(255, 255, 255, .14)),
-      light-dark(rgba(255, 255, 255, .66), rgba(255, 255, 255, .085))
+      light-dark(rgba(255, 255, 255, .36), rgba(255, 255, 255, .14)),
+      light-dark(rgba(255, 255, 255, .20), rgba(255, 255, 255, .085))
     );
     --lg-floating-shadow:
-      inset 0 0 0 0.5px light-dark(rgba(0, 0, 0, .07), rgba(255, 255, 255, .11)),
-      inset 0 0.5px 0 light-dark(rgba(255, 255, 255, .92), rgba(255, 255, 255, .24)),
-      0 1px 3px light-dark(rgba(0, 0, 0, .08), rgba(0, 0, 0, .18));
+      inset 0 0 0 0.5px light-dark(rgba(255, 255, 255, .45), rgba(255, 255, 255, .11)),
+      inset 0 0.5px 0 light-dark(rgba(255, 255, 255, .75), rgba(255, 255, 255, .24)),
+      0 1px 3px light-dark(rgba(0, 0, 0, .06), rgba(0, 0, 0, .18));
     --lg-essential-card: linear-gradient(
       180deg,
-      light-dark(rgba(255, 255, 255, .92), rgba(255, 255, 255, .21)),
-      light-dark(rgba(255, 255, 255, .76), rgba(255, 255, 255, .13))
+      light-dark(rgba(255, 255, 255, .46), rgba(255, 255, 255, .21)),
+      light-dark(rgba(255, 255, 255, .28), rgba(255, 255, 255, .13))
     );
     --lg-essential-shadow:
-      inset 0 0 0 0.5px light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .18)),
-      inset 0 0.5px 0 light-dark(rgba(255, 255, 255, .96), rgba(255, 255, 255, .34)),
-      0 2px 6px light-dark(rgba(0, 0, 0, .09), rgba(0, 0, 0, .24));
+      inset 0 0 0 0.5px light-dark(rgba(255, 255, 255, .52), rgba(255, 255, 255, .18)),
+      inset 0 0.5px 0 light-dark(rgba(255, 255, 255, .82), rgba(255, 255, 255, .34)),
+      0 2px 5px light-dark(rgba(0, 0, 0, .07), rgba(0, 0, 0, .24));
     --lg-essential-glow-opacity: .38;
   }
   @media -moz-pref("mod.zenliquid.tab-style", "clean") {
     #navigator-toolbox {
-      --lg-floating-card: light-dark(rgba(255, 255, 255, .72), rgba(255, 255, 255, .12));
-      --lg-floating-shadow: 0 1px 3px light-dark(rgba(0, 0, 0, .08), rgba(0, 0, 0, 0));
-      --lg-essential-card: light-dark(rgba(255, 255, 255, .86), rgba(255, 255, 255, .19));
-      --lg-essential-shadow: 0 1px 4px light-dark(rgba(0, 0, 0, .09), rgba(0, 0, 0, .18));
+      --lg-floating-card: light-dark(rgba(255, 255, 255, .28), rgba(255, 255, 255, .12));
+      --lg-floating-shadow: 0 1px 2px light-dark(rgba(0, 0, 0, .04), rgba(0, 0, 0, 0));
+      --lg-essential-card: light-dark(rgba(255, 255, 255, .40), rgba(255, 255, 255, .19));
+      --lg-essential-shadow: 0 1px 3px light-dark(rgba(0, 0, 0, .06), rgba(0, 0, 0, .18));
       --lg-essential-glow-opacity: .30;
     }
   }
   @media -moz-pref("mod.zenliquid.tab-style", "card") {
     #navigator-toolbox {
-      --lg-floating-card: light-dark(rgba(255, 255, 255, .70), rgba(255, 255, 255, .125));
-      --lg-floating-shadow: inset 0 0 0 0.5px light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .13));
-      --lg-essential-card: light-dark(rgba(255, 255, 255, .84), rgba(255, 255, 255, .17));
-      --lg-essential-shadow: inset 0 0 0 1px light-dark(rgba(0, 0, 0, .09), rgba(255, 255, 255, .18));
+      --lg-floating-card: light-dark(rgba(255, 255, 255, .26), rgba(255, 255, 255, .125));
+      --lg-floating-shadow:
+        inset 0 0 0 0.5px light-dark(rgba(255, 255, 255, .42), rgba(255, 255, 255, .13)),
+        0 1px 2px light-dark(rgba(0, 0, 0, .05), rgba(0, 0, 0, 0));
+      --lg-essential-card: light-dark(rgba(255, 255, 255, .38), rgba(255, 255, 255, .17));
+      --lg-essential-shadow:
+        inset 0 0 0 1px light-dark(rgba(255, 255, 255, .52), rgba(255, 255, 255, .18)),
+        0 1px 3px light-dark(rgba(0, 0, 0, .06), rgba(0, 0, 0, 0));
       --lg-essential-glow-opacity: .34;
     }
   }
@@ -651,9 +654,9 @@ findbar {
   --toolbar-field-text-color: var(--lg-text) !important;
   --toolbar-field-background-color: light-dark(#1720300a, #ffffff0e) !important;
   --toolbarbutton-icon-fill: var(--lg-text) !important;
-  background: light-dark(rgba(243,246,252,.94), rgba(35,39,47,.94)) !important;
+  background: color-mix(in srgb, var(--lg-canvas) 94%, transparent) !important;
   color: var(--lg-text) !important;
-  backdrop-filter: blur(12px) !important;
+  backdrop-filter: blur(20px) saturate(140%) !important;
   border: 0 !important;
   outline: none !important;
   box-shadow: none !important;
@@ -669,9 +672,9 @@ findbar .findbar-container {
 /* Link destination preview: neutral material, independent of workspace accent.
  * Preserve native positioning, URL truncation and status visibility logic. */
 #statuspanel > #statuspanel-label {
-  background: light-dark(rgba(243,246,252,.90), rgba(35,39,47,.90)) !important;
+  background: color-mix(in srgb, var(--lg-canvas) 90%, transparent) !important;
   color: var(--lg-text) !important;
-  backdrop-filter: blur(12px) saturate(110%) !important;
+  backdrop-filter: blur(20px) saturate(140%) !important;
   border: 0 !important;
   outline: none !important;
   border-radius: 12px !important;
@@ -923,7 +926,6 @@ findbar .findbar-container {
 /* Match navigation's readable translucent material without GPU backdrop readback over video. */
 :root {
   color-scheme: light dark;
-  --lg-fill: color-mix(in srgb, var(--lg-tint) max(4%, calc(100% - var(--lg-transparency) * 1.285714)), transparent);
   --lg-pip-fill: color-mix(in srgb, var(--lg-tint) max(74%, calc(100% - var(--lg-transparency) * .35)), transparent);
   --lg-filter: none;
 }

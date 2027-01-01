@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "packageVersion": "2.3.56",
-  "appVersion": "0.3.10",
+  "packageVersion": "2.3.57",
+  "appVersion": "0.3.11",
   "testedZen": [
     {
       "version": "1.28b",

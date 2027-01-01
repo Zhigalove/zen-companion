@@ -1,6 +1,6 @@
 // User-scoped settings bridge. No network, page data or executable commands.
 let timer,timerDelay=0,stamp=-1,working=false,onApproved,started=false,materialCleared=false,lastError='',lastChangeAt=0,bootPayloadHash=null;
-const bridgeVersion = '0.3.10';
+const bridgeVersion = '0.3.11';
 const path=Services.dirsvc.get('ProfD',Ci.nsIFile).path+'/ultimate-glass-settings.json';
 const uiPreferences={"ui.textSelectAttentionBackground": "#3873c5", "ui.textSelectAttentionForeground": "#ffffff", "ui.textHighlightBackground": "#d9e8ff", "ui.textHighlightForeground": "#1b2b42", "ui.textSelectAttentionBackground.dark": "#90baff", "ui.textSelectAttentionForeground.dark": "#14243c", "ui.textHighlightBackground.dark": "#304c70", "ui.textHighlightForeground.dark": "#f2f6fc", "ui.-moz-autofill-background": "#edf3fc", "ui.-moz-autofill-background.dark": "#283b52"};
 function apply(enabled,transparency,appearance="system",windowMaterial=1,tabStyle="glass"){

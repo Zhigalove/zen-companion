@@ -28,15 +28,20 @@ for(const transparency of [100,40,0,70]){
  assert.equal(preferences.get('zen.view.grey-out-inactive-windows'),true);
 }
 const css=await readFile(new URL('../Resources/Payload/chrome.css',import.meta.url),'utf8');
-const fills=[...css.matchAll(/max\(4%, calc\(100% - var\(--lg-transparency\) \* (1\.285714)\)\)/g)];
-assert.equal(fills.length,4,'Every adjustable floating material must retain a minimum fill');
-for(const [,factor] of fills){
- const fill=t=>Math.max(4,100-t*Number(factor??1));
+assert.ok(css.includes('--lg-canvas: light-dark(#eef2f9, #272b35);') && css.includes('--lg-tint: var(--lg-canvas);'),'Pinned canvas and floating tint must share one base color across 0%-100%');
+assert.ok(css.includes('--lg-fill: color-mix(in srgb, var(--lg-tint) calc(100% - var(--lg-transparency) * var(--lg-glass-range)), transparent);'),'Floating CSS glass must share the macOS-calibrated density curve');
+const ranges=[...css.matchAll(/--lg-glass-range:\s*([0-9.]+);/g)].map(m=>Number(m[1]));
+assert.deepEqual(ranges,[0.56,0.5],'Light and dark glass curves must stay calibrated to native macOS vibrancy');
+for(const range of ranges){
+ const fill=t=>100-t*range;
  assert.equal(fill(0),100);
- assert.equal(fill(100),4);
+ assert.ok(fill(100)>=40 && fill(100)<=55,'100% floating glass must match native macOS vibrancy density');
  assert.ok(fill(40)>fill(100));
 }
-console.log('PASS: 100 -> 40 -> 0 -> 70 without a Zen Mods holder; material retains fill');
+assert.ok(css.includes('--lg-filter: blur(36px) contrast(.40) saturate(235%) brightness(1.34);'));
+assert.ok(css.includes('--lg-filter: blur(36px) saturate(165%) contrast(.92) brightness(1.06);'));
+assert.ok(css.includes('#urlbar:is([open], [breakout-extend="true"]) .urlbar-background {\n  background: var(--lg-fill) !important;\n  backdrop-filter: var(--lg-filter) !important;'));
+console.log('PASS: 100 -> 40 -> 0 -> 70 without a Zen Mods holder; floating CSS glass matches native vibrancy');
 
 const overlaySelector=':root:is([zen-compact-mode="true"], [inDOMFullscreen]):not([customizing]) #navigator-toolbox';
 const frame=css.slice(css.lastIndexOf(overlaySelector+' {'));
