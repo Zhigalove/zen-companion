@@ -55,6 +55,10 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
       if(playerRoot)this.presentationAttrs.observe(playerRoot,{attributes:true,attributeFilter:['class','style','hidden']});
       else if(video.parentElement)this.presentationAttrs.observe(video.parentElement,{attributes:true,attributeFilter:['class','style']});
       this.playerUIEvent=()=>{this.schedulePlayerUISync();};
+      this.playerTransitionEvent=e=>{
+        if(e?.propertyName&&e.propertyName!=='opacity'&&e.propertyName!=='visibility'&&e.propertyName!=='transform')return;
+        this.schedulePlayerUISync();
+      };
       this.playerUIObserver=new this.contentWindow.MutationObserver(this.playerUIEvent);
       this.observedControlNodes=[];
       this.hasDirectPlayerUIObserver=false;
@@ -67,10 +71,18 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
         ];
         for(const ctrl of controlTargets){
           this.playerUIObserver.observe(ctrl,{attributes:true,attributeFilter:['class','style','hidden']});
-          ctrl.addEventListener('transitionend',this.playerUIEvent,true);
+          ctrl.addEventListener('transitionend',this.playerTransitionEvent,true);
           this.observedControlNodes.push(toWeak(ctrl));
         }
         this.hasDirectPlayerUIObserver=true;
+      }else{
+        const nativeBar=video.controls?video.openOrClosedShadowRoot?.querySelector?.('.videocontrols .controlBar'):null;
+        if(nativeBar){
+          this.playerUIObserver.observe(nativeBar,{attributes:true,attributeFilter:['hidden','fadeout','class','style']});
+          nativeBar.addEventListener?.('transitionend',this.playerTransitionEvent,true);
+          this.observedControlNodes.push(toWeak(nativeBar));
+          this.hasDirectPlayerUIObserver=true;
+        }
       }
       this.observedPlayerRoot=toWeak(playerRoot);
       this.contentWindow.addEventListener('resize',this.presentationChanged);
@@ -78,8 +90,9 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
       for(const name of ['play','pause','ended'])video.addEventListener(name,this.playerUIEvent);
     }
     this.reportPresentation();
-    this.ensurePlayerUITimer();
-    this.syncPlayerUI();
+    this.observeGenericPlayerTargets(video);
+    this.syncPlayerUI(video);
+    if(!this.genericSettleTimers)this.scheduleGenericSettle(video);
   }
   schedulePlayerUISync(){
     if(this.document.hidden||this.playerUISyncPending)return;
@@ -90,22 +103,90 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
       this.syncPlayerUI();
     },100);
   }
-  ensurePlayerUITimer(){
-    const v=this.currentPlayerVideo();
-    // Skip periodic polling for players with direct MutationObserver hooks;
-    // keep fallback polling only for active fullscreen/page-sized unknown players.
-    const inFullscreenOrPageSized=!!(this.document.fullscreenElement||this.chromeFullscreen||this.lastPresentationPageSized);
-    const shouldPoll=!this.hasDirectPlayerUIObserver&&inFullscreenOrPageSized&&!!v?.isConnected&&!v.paused&&!v.ended&&!this.document.hidden;
-    if(!shouldPoll){
-      if(this.playerUITimer){this.contentWindow.clearInterval(this.playerUITimer);this.playerUITimer=null;}
-      return;
+  clearGenericSettle(){
+    if(this.genericSettleTimers){
+      for(const id of this.genericSettleTimers)this.contentWindow?.clearTimeout?.(id);
+      this.genericSettleTimers=null;
     }
-    if(!this.playerUITimer)this.playerUITimer=this.contentWindow.setInterval(()=>{
+  }
+  scheduleGenericSettle(v=this.currentPlayerVideo()){
+    this.clearGenericSettle();
+    const inFullscreenOrPageSized=!!(this.document?.fullscreenElement||this.chromeFullscreen||this.lastPresentationPageSized);
+    // Known players and native controls are fully driven by targeted observers.
+    // Unknown players get at most two bounded one-shot checks after activity, never an infinite interval.
+    const shouldSettle=!this.hasDirectPlayerUIObserver&&inFullscreenOrPageSized&&!!v?.isConnected&&!v.paused&&!v.ended&&!this.document?.hidden&&this.playerUIState?.visible!==false;
+    if(!shouldSettle||typeof this.contentWindow?.setTimeout!=='function')return;
+    this.genericSettleTimers=[2200,4500].map(delay=>this.contentWindow.setTimeout(()=>{
       const cur=this.currentPlayerVideo();
-      const active=!!(this.document.fullscreenElement||this.chromeFullscreen||this.lastPresentationPageSized);
-      if(this.document.hidden||!active||!cur?.isConnected||cur.paused||cur.ended){this.ensurePlayerUITimer();return;}
-      this.syncPlayerUI(cur);
-    },750);
+      const active=!!(this.document?.fullscreenElement||this.chromeFullscreen||this.lastPresentationPageSized);
+      if(this.document?.hidden||!active||!cur?.isConnected||cur.paused||cur.ended){this.clearGenericSettle();return;}
+      this.observeGenericPlayerTargets(cur);
+      const state=this.syncPlayerUI(cur);
+      if(state&&!state.visible)this.clearGenericSettle();
+    },delay));
+  }
+  findPlayerSurface(v){
+    const w=this.contentWindow;
+    if(!v||!w||typeof this.document?.elementFromPoint!=='function')return null;
+    const r=v.getBoundingClientRect();
+    const left=Math.max(0,r.left),right=Math.min(w.innerWidth,r.right);
+    const top=Math.max(0,r.top),bottom=Math.min(w.innerHeight,r.bottom);
+    if(right<=left||bottom<=top)return null;
+    const x=(left+right)/2,y=(top+bottom)/2;
+    let surface=this.document.elementFromPoint(x,y);
+    for(let i=0;surface&&surface!==v&&i<16;i++){
+      const shadow=surface.openOrClosedShadowRoot;
+      const next=shadow?.elementFromPoint?.(x,y);if(!next||next===surface)break;surface=next;
+    }
+    return surface;
+  }
+  disconnectGenericObserver(){
+    this.genericObserver?.disconnect?.();this.genericObserver=null;
+    const tn=fromWeak(this.observedGenericTransitionNode);
+    if(tn&&this.playerTransitionEvent)tn.removeEventListener?.('transitionend',this.playerTransitionEvent,true);
+    this.observedGenericTransitionNode=null;
+    this.observedFullscreenRoot=null;this.observedSurface=null;
+  }
+  observeGenericPlayerTargets(v=this.currentPlayerVideo()){
+    if(this.hasDirectPlayerUIObserver||!v?.isConnected||typeof this.contentWindow?.MutationObserver!=='function')return;
+    const inFullscreenOrPageSized=!!(this.document?.fullscreenElement||this.chromeFullscreen||this.lastPresentationPageSized);
+    if(!inFullscreenOrPageSized){this.disconnectGenericObserver();return;}
+    const fs=this.document.fullscreenElement||null;
+    const surface=this.findPlayerSurface(v);
+    if(this.genericObserver&&fromWeak(this.observedFullscreenRoot)===fs&&fromWeak(this.observedSurface)===surface)return;
+    this.disconnectGenericObserver();
+    const NOISY=new Set(['aria-valuenow','aria-valuetext','value','title','data-time','data-progress']);
+    this.genericObserver=new this.contentWindow.MutationObserver(records=>{
+      for(const r of records){
+        if(r.type==='childList'||!NOISY.has(r.attributeName)){this.schedulePlayerUISync();return;}
+      }
+    });
+    const observed=new Set();
+    const observeNode=(node,opts)=>{
+      if(!node||observed.has(node))return;
+      observed.add(node);
+      try{this.genericObserver.observe(node,opts);}catch{}
+    };
+    const stopAt=fs||this.document.body||null;
+    if(fs)observeNode(fs,{attributes:true,childList:true});
+    if(surface)observeNode(surface,{attributes:true});
+    const addAncestors=start=>{
+      let cur=start,hops=0;
+      while(cur&&hops++<6){
+        observeNode(cur,{attributes:true,attributeFilter:['class','style','hidden']});
+        if(cur===stopAt)break;
+        cur=cur.parentElement||cur.getRootNode?.()?.host||null;
+      }
+    };
+    addAncestors(v);
+    if(surface&&surface!==v)addAncestors(surface);
+    const transTarget=fs||v.parentElement;
+    if(transTarget&&this.playerTransitionEvent){
+      transTarget.addEventListener?.('transitionend',this.playerTransitionEvent,true);
+      this.observedGenericTransitionNode=toWeak(transTarget);
+    }
+    this.observedFullscreenRoot=toWeak(fs);
+    this.observedSurface=toWeak(surface);
   }
   reportPresentation(){
     const v=fromWeak(this.presentationVideo),w=this.contentWindow;
@@ -117,13 +198,15 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
       const key=`1:${covers?1:0}:${Math.round(x)}:${Math.round(y)}:${Math.round(r.width)}:${Math.round(r.height)}`;
       if(key===this.lastPresentationKey)return;
       this.lastPresentationKey=key;
-      this.ensurePlayerUITimer();
+      this.observeGenericPlayerTargets(v);
+      this.scheduleGenericSettle(v);
       this.sendAsyncMessage('VideoPresentation',{video:true,pageSized:covers,x,y,width:r.width,height:r.height});
     }else{
       this.lastPresentationPageSized=false;
       if(this.lastPresentationKey==='0')return;
       this.lastPresentationKey='0';
-      this.ensurePlayerUITimer();
+      this.disconnectGenericObserver();
+      this.clearGenericSettle();
       this.sendAsyncMessage('VideoPresentation',{video:false,pageSized:false});
     }
   }
@@ -171,11 +254,22 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
     if(!this.pipVisibilityOwner)this.pipVisibilityOwner={toggleRef:toWeak(toggle),value:toggle.style.getPropertyValue('display'),priority:toggle.style.getPropertyPriority('display')};
     if(toggle.style.getPropertyValue('display')!=='none'||toggle.style.getPropertyPriority('display')!=='important')toggle.style.setProperty('display','none','important');
   }
+  releaseCursorNoneCSS(){
+    const prev=fromWeak(this.cursorNoneTarget);
+    prev?.removeAttribute?.('data-ultimate-cursor-none');
+    this.cursorNoneTarget=null;
+  }
+  syncCursorNoneCSS(target,hide){
+    if(fromWeak(this.cursorNoneTarget)!==target)this.releaseCursorNoneCSS();
+    if(!target||!hide){this.releaseCursorNoneCSS();return;}
+    target.setAttribute?.('data-ultimate-cursor-none','');
+    this.cursorNoneTarget=toWeak(target);
+  }
   syncPlayerUI(v=this.currentPlayerVideo()){
 
     if(!v?.isConnected||!Services.prefs.getBoolPref('mod.zenliquid.video-companion.enabled',true)){this.stopPresentation();return;}
     const shadow=v.openOrClosedShadowRoot,controls=shadow?.querySelector('.videocontrols');
-    let visible=false,source='video-css';
+    let visible=false,source='video-css',cursorNoneTarget=null;
     const youtube=v.closest('.html5-video-player');
     const ytBottom=youtube?.querySelector('.ytp-chrome-bottom');
     if(ytBottom){
@@ -190,6 +284,7 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
           // AnimeOn's own player fades its controls but keeps cursor:pointer
           // on the video, including at the physical display edge.
           source='animeon-controls';visible=this.playerElementVisible(animeon.querySelector(':scope > .bottom-0'));
+          cursorNoneTarget=animeon;
         }else{
           const allplay=v.closest('.allplay');
           const allplayControls=allplay?.querySelector('.allplay__controls');
@@ -197,6 +292,7 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
             // Alloha/Allplay hides its controls with a class, and only sets
             // cursor:none for its own fullscreen, not in the host page's fullscreen.
             source='allplay-controls';visible=!allplay.classList.contains('allplay--hide-controls')&&this.playerElementVisible(allplayControls);
+            cursorNoneTarget=allplay;
           }else if(v.controls&&controls?.querySelector('.controlBar')){
             source='native-controls';visible=this.playerElementVisible(controls.querySelector('.controlBar'));
           }else{
@@ -204,23 +300,15 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
             // Read the actual page surface at the visible video's centre; do not
             // depend on hashed site classes or the physical pointer's location.
             source='player-surface-css';
-            const w=this.contentWindow,r=v.getBoundingClientRect();
-            const left=Math.max(0,r.left),right=Math.min(w.innerWidth,r.right);
-            const top=Math.max(0,r.top),bottom=Math.min(w.innerHeight,r.bottom);
-            if(right>left&&bottom>top){
-              const x=(left+right)/2,y=(top+bottom)/2;
-              let surface=this.document.elementFromPoint(x,y);
-              for(let i=0;surface&&surface!==v&&i<16;i++){
-                const shadow=surface.openOrClosedShadowRoot;
-                const next=shadow?.elementFromPoint?.(x,y);if(!next||next===surface)break;surface=next;
-              }
-              visible=!!surface&&w.getComputedStyle(surface).cursor!=='none';
-            }
+            const surface=this.findPlayerSurface(v);
+            visible=!!surface&&this.contentWindow.getComputedStyle(surface).cursor!=='none';
           }
         }
       }
     }
     this.playerUIState={visible,source};
+    const inFullscreenOrPageSized=!!(this.document?.fullscreenElement||this.chromeFullscreen||this.lastPresentationPageSized);
+    this.syncCursorNoneCSS(cursorNoneTarget,inFullscreenOrPageSized&&!visible);
     const prevUI=fromWeak(this.playerUIControls);
     if(prevUI&&prevUI!==controls){
       prevUI.removeAttribute('data-ultimate-player-ui');
@@ -230,30 +318,41 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
     const value=visible?'visible':'hidden';
     if(controls&&controls.getAttribute('data-ultimate-player-ui')!==value)controls.setAttribute('data-ultimate-player-ui',value);
     this.syncPipVisibility();
+    if(inFullscreenOrPageSized){
+      if(!visible)this.clearGenericSettle();
+      if(this.lastNotifiedUIVisible!==visible){
+        this.lastNotifiedUIVisible=visible;
+        if(typeof this.sendAsyncMessage==='function')this.sendAsyncMessage('PlayerUIStateChanged',{visible,source});
+      }
+    }else{
+      this.lastNotifiedUIVisible=null;
+    }
     return this.playerUIState;
   }
   stopPresentation(){
-    if(this.playerUITimer)this.contentWindow.clearInterval(this.playerUITimer);
-    this.playerUITimer=null;
+    this.clearGenericSettle();
+    this.disconnectGenericObserver();
     if(this.playerUISyncTimer)this.contentWindow.clearTimeout(this.playerUISyncTimer);
     this.playerUISyncTimer=null;this.playerUISyncPending=false;
+    this.lastNotifiedUIVisible=null;
     fromWeak(this.playerUIControls)?.removeAttribute('data-ultimate-player-ui');
     this.playerUIControls=null;this.playerUIState=null;
     fromWeak(this.cursorControls)?.removeAttribute('data-ultimate-cursor-hidden');this.cursorControls=null;
+    this.releaseCursorNoneCSS();
     this.releasePipVisibility();
     this.presentationResize?.disconnect();this.presentationResize=null;
     this.presentationAttrs?.disconnect();this.presentationAttrs=null;
     this.playerUIObserver?.disconnect();this.playerUIObserver=null;
     this.hasDirectPlayerUIObserver=false;
-    if(this.observedControlNodes&&this.playerUIEvent){
-      for(const ref of this.observedControlNodes)fromWeak(ref)?.removeEventListener('transitionend',this.playerUIEvent,true);
+    if(this.observedControlNodes&&this.playerTransitionEvent){
+      for(const ref of this.observedControlNodes)fromWeak(ref)?.removeEventListener?.('transitionend',this.playerTransitionEvent,true);
     }
     this.observedControlNodes=[];
     const observedVideo=fromWeak(this.presentationObserved);
     if(observedVideo&&this.playerUIEvent){
       for(const name of ['play','pause','ended'])observedVideo.removeEventListener(name,this.playerUIEvent);
     }
-    this.observedPlayerRoot=null;this.playerUIEvent=null;
+    this.observedPlayerRoot=null;this.playerUIEvent=null;this.playerTransitionEvent=null;
     if(this.presentationChanged){this.contentWindow.removeEventListener('resize',this.presentationChanged);this.contentWindow.removeEventListener('scroll',this.presentationChanged,{capture:true});}
     if(this.presentationTimer)this.contentWindow.clearTimeout(this.presentationTimer);
     this.presentationTimer=null;this.presentationObserved=null;this.lastPresentationKey=null;this.lastPresentationPageSized=false;
@@ -290,7 +389,7 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
       const controls=video?.openOrClosedShadowRoot?.querySelector('.videocontrols');
       const pageControls=pageVideo?.openOrClosedShadowRoot?.querySelector('.videocontrols');
       const toggle=controls?.querySelector('#pictureInPictureToggle');
-      return {revision:'pip-direct-hide-1',idle:!!this.idle,timer:!!this.playerUITimer,
+      return {revision:'pip-direct-hide-1',idle:!!this.idle,settlePending:!!this.genericSettleTimers,
         inlineDisplay:toggle?.style.getPropertyValue('display')||null,inlinePriority:toggle?.style.getPropertyPriority('display')||null,
         trackedConnected:!!this.trackedVideo?.get()?.isConnected,
         presentationConnected:!!this.presentationVideo?.get()?.isConnected,
@@ -357,6 +456,7 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
         if(video.getRootNode()!==this.document)for(const name of ['play','pause','ended'])video.addEventListener(name,this.playbackListener);
       }
       if(fromWeak(this.presentationVideo)!==video)this.watchPresentation(video);
+      else this.observeGenericPlayerTargets(video);
       const shadow=video.openOrClosedShadowRoot;
       if(!shadow)return;
       if(fromWeak(this.observedShadow)!==shadow){
@@ -385,6 +485,10 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
   }
 
   cleanup() {
+    this.clearGenericSettle();
+    this.disconnectGenericObserver();
+    this.releaseCursorNoneCSS();
+    this.lastNotifiedUIVisible=null;
     const tracked=fromWeak(this.trackedVideo);
     if(tracked&&this.playbackListener)for(const name of ['play','pause','ended'])tracked.removeEventListener(name,this.playbackListener);
     this.trackedVideo=null;this.playbackListener=null;
@@ -410,8 +514,8 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
       if(!this.wasVideoFullscreen&&!d.fullscreenElement&&!this.chromeFullscreen)return;
     }
     if(event.type==='visibilitychange'||event.type==='play'||event.type==='pause'||event.type==='ended'){
-      if(fromWeak(this.presentationObserved)?.isConnected)this.ensurePlayerUITimer();
-      if(this.currentPlayerVideo())this.syncPlayerUI();
+      const cur=this.currentPlayerVideo();
+      if(cur){this.observeGenericPlayerTargets(cur);this.syncPlayerUI(cur);this.scheduleGenericSettle(cur);}
     }
     if(event.type==='play'||event.type==='loadedmetadata')this.watchPresentation(event.target);
     if(event.type==='pagehide'){this.stopPresentation();this.sendAsyncMessage('VideoPresentation',{video:false,pageSized:false});}
@@ -429,11 +533,19 @@ export class UltimateGlassVideoChild extends JSWindowActorChild {
       this.wasVideoFullscreen=false;
       return;
     }
+    const wasIdle=!!this.idle;
     this.wasVideoFullscreen=true;
     this.bindControls(video);
     const playing=!video.paused&&!video.ended;
-    if(event.type==='fullscreenchange'||event.type==='play'||event.type==='pause'||event.type==='ended')this.sendAsyncMessage('FullscreenState',{video:true,playing,score:video.clientWidth*video.clientHeight});
-    else if(!this.lastActivity||Date.now()-this.lastActivity>32){this.lastActivity=Date.now();this.sendAsyncMessage('VideoActivity',{kind:event.type});}
+    if(event.type==='fullscreenchange'||event.type==='play'||event.type==='pause'||event.type==='ended'){
+      this.observeGenericPlayerTargets(video);
+      this.scheduleGenericSettle(video);
+      this.sendAsyncMessage('FullscreenState',{video:true,playing,score:video.clientWidth*video.clientHeight});
+    }else if(wasIdle||!this.lastActivity||Date.now()-this.lastActivity>120){
+      this.lastActivity=Date.now();
+      this.scheduleGenericSettle(video);
+      this.sendAsyncMessage('VideoActivity',{kind:event.type});
+    }
   }
   didDestroy(){try{this.stopPresentation();this.cleanup();}catch{}}
 }

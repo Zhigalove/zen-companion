@@ -1,13 +1,25 @@
 // User-scoped settings bridge. No network, page data or executable commands.
 let timer,timerDelay=0,stamp=-1,working=false,onApproved,started=false,materialCleared=false,lastError='',lastChangeAt=0,bootPayloadHash=null;
-const bridgeVersion = '0.3.9';
+const bridgeVersion = '0.3.10';
 const path=Services.dirsvc.get('ProfD',Ci.nsIFile).path+'/ultimate-glass-settings.json';
 const uiPreferences={"ui.textSelectAttentionBackground": "#3873c5", "ui.textSelectAttentionForeground": "#ffffff", "ui.textHighlightBackground": "#d9e8ff", "ui.textHighlightForeground": "#1b2b42", "ui.textSelectAttentionBackground.dark": "#90baff", "ui.textSelectAttentionForeground.dark": "#14243c", "ui.textHighlightBackground.dark": "#304c70", "ui.textHighlightForeground.dark": "#f2f6fc", "ui.-moz-autofill-background": "#edf3fc", "ui.-moz-autofill-background.dark": "#283b52"};
-function apply(enabled,transparency,appearance="system"){
+function apply(enabled,transparency,appearance="system",windowMaterial=1,tabStyle="glass"){
  for(const [key,value] of Object.entries(uiPreferences)){if(enabled)Services.prefs.setStringPref(key,value);else Services.prefs.clearUserPref(key);}
  Services.prefs.setBoolPref('mod.zenliquid.app-disabled',!enabled);
  Services.prefs.setBoolPref('mod.zenliquid.video-companion.enabled',enabled);
  Services.prefs.setStringPref('mod.zenliquid.appearance',appearance);
+ Services.prefs.setStringPref('mod.zenliquid.tab-style',tabStyle);
+ if(enabled){
+  Services.prefs.setBoolPref('zen.widget.macos.window-vibrancy',transparency>0);
+  Services.prefs.setBoolPref('zen.view.grey-out-inactive-windows',true);
+  Services.prefs.setIntPref?.('zen.widget.macos.window-material',windowMaterial);
+  const scheme=appearance==='dark'?0:appearance==='light'?1:2;
+  Services.prefs.setIntPref?.('zen.view.window.scheme',scheme);
+ }else{
+  Services.prefs.clearUserPref('zen.widget.macos.window-vibrancy');
+  Services.prefs.clearUserPref('zen.widget.macos.window-material');
+  Services.prefs.clearUserPref('zen.view.window.scheme');
+ }
  if(!materialCleared&&typeof ChromeUtils!=='undefined'){
   materialCleared=true;
   ChromeUtils.importESModule('resource://ultimate-glass-video/UniversalMaterial.sys.mjs').setUniversalMaterial(false);
@@ -44,9 +56,11 @@ export async function readSettings(){
   if(bootPayloadHash===null&&typeof s.payloadHash==='string'&&s.payloadHash)bootPayloadHash=s.payloadHash;
   const approved=s.testedZen?.some(z=>z.version===Services.appinfo.version&&z.buildID===Services.appinfo.appBuildID);
   const appearance=["light","dark","system"].includes(s.appearance)?s.appearance:"system";
-  apply(s.enabled&&!!approved,s.transparency,appearance);stamp=stat.lastModified;lastError='';lastChangeAt=Date.now();
+  const windowMaterial=Number.isInteger(s.windowMaterial)&&s.windowMaterial>=0&&s.windowMaterial<=6?s.windowMaterial:1;
+  const tabStyle=["glass","clean","card"].includes(s.tabStyle)?s.tabStyle:"glass";
+  apply(s.enabled&&!!approved,s.transparency,appearance,windowMaterial,tabStyle);stamp=stat.lastModified;lastError='';lastChangeAt=Date.now();
   if(approved&&onApproved&&!started){started=true;try{onApproved()}catch(e){started=false;throw e}}
-  const ack={schema:1,bridgeVersion,companionStarted:started,revision:s.revision,enabled:s.enabled&&!!approved,transparency:s.transparency,appearance,compatible:!!approved,appliedAt:Date.now()};
+  const ack={schema:1,bridgeVersion,companionStarted:started,revision:s.revision,enabled:s.enabled&&!!approved,transparency:s.transparency,appearance,windowMaterial,tabStyle,compatible:!!approved,appliedAt:Date.now()};
   if(bootPayloadHash!==null)ack.bootPayloadHash=bootPayloadHash;
   await IOUtils.writeJSON(path+'.applied.json',ack);
   rescheduleTimer();

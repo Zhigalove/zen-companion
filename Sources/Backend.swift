@@ -27,11 +27,21 @@ struct Preferences: Codable {
   var enabled = true
   var transparency = 40
   var appearance: String? = nil
+  var windowMaterial: Int? = nil
+  var tabStyle: String? = nil
   var autoApply: Bool? = nil
   var revision = UUID().uuidString
   var payloadHash: String? = nil
   var testedZen: [TestedZen] = []
   var autoApplyEnabled: Bool { autoApply ?? true }
+  var windowMaterialValue: Int {
+    let v = windowMaterial ?? 1
+    return (0...6).contains(v) ? v : 1
+  }
+  var tabStyleValue: String {
+    let v = tabStyle ?? "glass"
+    return ["glass", "clean", "card"].contains(v) ? v : "glass"
+  }
 }
 struct ManagerConfig: Codable {
   var profile: String
@@ -245,6 +255,8 @@ final class Backend {
   func preferences() -> Preferences {
     if var s = try? readJSON(Preferences.self, settingsURL) {
       if !["light", "dark", "system"].contains(s.appearance ?? "") { s.appearance = "system" }
+      s.windowMaterial = s.windowMaterialValue
+      s.tabStyle = s.tabStyleValue
       return s
     }
     var s = Preferences()
@@ -265,6 +277,8 @@ final class Backend {
     var s = value
     s.transparency = Int((Double(s.transparency) / 10).rounded()) * 10
     s.appearance = ["light", "dark", "system"].contains(s.appearance ?? "") ? s.appearance : "system"
+    s.windowMaterial = s.windowMaterialValue
+    s.tabStyle = s.tabStyleValue
     s.autoApply = value.autoApply ?? true
     s.revision = UUID().uuidString
     let existing = preferences()

@@ -1,5 +1,11 @@
 @media not -moz-pref("mod.zenliquid.app-disabled") {
 
+/* Chromium-style CSS cursor hiding for players that fade controls without setting cursor: none. */
+[data-ultimate-cursor-none],
+[data-ultimate-cursor-none] * {
+  cursor: none !important;
+}
+
 /* Native PiP launcher; websites and their own player buttons are untouched. */
 @media not -moz-pref("mod.zenliquid.native-pip-launcher") {
   .videocontrols .pip-wrapper {

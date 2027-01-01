@@ -1,12 +1,12 @@
-// Mirror the page's effective CSS cursor; never invent a player inactivity timer.
+// Event-driven cursor sync mirroring the page's effective CSS cursor; zero background polling.
 import {nativeCursor,pointerLocation,applicationIsActive,nativeCursorStatus,pointerOverKeyWindow} from 'resource://ultimate-glass-video/NativeCursor.sys.mjs';
 const controllers=new WeakMap(),PREF='mod.zenliquid.video-companion.enabled',DEBUG_PREF='mod.zenliquid.video-companion.debug';
 export function fullscreenCursorFor(w){
  if(controllers.has(w))return controllers.get(w);
  const root=w.document.documentElement,media=new Map(),openPopups=new Set();
- let hidden=false,watch=0,moveTimer=0,inFlight=false,epoch=0,closed=false,lastPolicy=null,lastPoint=null,context=false,lastSteadyCheck=0;
+ let hidden=false,moveTimer=0,inFlight=false,epoch=0,closed=false,lastPolicy=null,lastPoint=null,context=false,lastMoveAt=0;
  let windowActive=Services.focus.activeWindow===w;
- const foreground=()=>windowActive&&!w.windowUtils.isWindowFullyOccluded&&(Services.focus.activeWindow===w||(!Services.focus.activeWindow&&applicationIsActive()&&Services.wm.getMostRecentWindow('navigator:browser')===w));
+ const foreground=()=>windowActive&&!w.document.hidden&&!w.windowUtils.isWindowFullyOccluded&&(Services.focus.activeWindow===w||(!Services.focus.activeWindow&&applicationIsActive()&&Services.wm.getMostRecentWindow('navigator:browser')===w));
  const enabled=()=>Services.prefs.getBoolPref(PREF,true);
  function frames(){return w.gBrowser.selectedBrowser.browsingContext.getAllBrowsingContextsInSubtree();}
  function getActor(g,existingOnly=false){
@@ -22,7 +22,7 @@ export function fullscreenCursorFor(w){
  function record(reason){
   if(closed||!debug())return;
   records.push({time:Date.now(),reason,hidden,foreground:foreground(),mediaFrames:media.size,css:lastPolicy?.css||null,pip:lastPolicy?.pip||null,error:lastPolicy?.error||null,native:nativeCursorStatus()});if(records.length>32)records.shift();
-  if(!logTimer)logTimer=w.setTimeout(()=>{logTimer=0;IOUtils.writeJSON(path,{version:'2.3.51',controller:'css-cursor-sync',records:[...records]}).catch(e=>console.error('[Ultimate Glass cursor]',e));},500);
+  if(!logTimer)logTimer=w.setTimeout(()=>{logTimer=0;IOUtils.writeJSON(path,{version:'2.3.56',controller:'event-cursor-sync',records:[...records]}).catch(e=>console.error('[Ultimate Glass cursor]',e));},500);
  }
  function setHidden(value){
   if(value){if(!nativeCursor(w,true))return;}else nativeCursor(w,false);
@@ -65,17 +65,13 @@ export function fullscreenCursorFor(w){
   }
   return false;
  }
- async function poll(fromTimer=false){
+ async function reconcile(){
   if(closed)return;
   if(!enabled()||!media.size||!context||!foreground()){epoch++;setHidden(false);return;}
   const point=pointerLocation();
   if(!point){epoch++;setHidden(false);lastPoint=point;return;}
   const moved=!!(lastPoint&&(point.x!==lastPoint.x||point.y!==lastPoint.y));
   if(moved){epoch++;setHidden(false);}
-  // Steady-state fast path on periodic timer: when pointer is stationary and cursor
-  // is already hidden over cursor:none, reconcile once per second instead of every
-  // 350ms to cut redundant WindowServer windowNumberAtPoint and content IPC calls.
-  if(fromTimer&&!moved&&hidden&&lastPolicy?.css==='none'&&openPopups.size===0&&Date.now()-lastSteadyCheck<1000)return;
   lastPoint=point;
   if(!insideContent(point)){epoch++;setHidden(false);return;}
   if(inFlight)return;
@@ -92,49 +88,77 @@ export function fullscreenCursorFor(w){
    const current=pointerLocation();
    if(closed||stamp!==epoch||browser!==w.gBrowser.selectedBrowser||!foreground()||!enabled()||!current||current.x!==point.x||current.y!==point.y)return;
    if(debug()){const key=JSON.stringify(policy?.pip||null);if(key!==diagnosticKey){diagnosticKey=key;lastPolicy=policy;record('pip-sync-state');}}
-   lastPolicy=policy;lastSteadyCheck=Date.now();setHidden(insideContent(current)&&!!policy?.inside&&policy.css==='none');
+   lastPolicy=policy;setHidden(insideContent(current)&&!!policy?.inside&&policy.css==='none');
   }catch(e){const message=String(e);if(lastPolicy?.error!==message){lastPolicy={css:'unavailable',error:message};record('policy-error');}setHidden(false);}
   finally{inFlight=false;}
+ }
+ function clearMoveTimer(){if(moveTimer){w.clearTimeout(moveTimer);moveTimer=0;}}
+ function scheduleMoveReconcile(){
+  if(moveTimer)return;
+  moveTimer=w.setTimeout(()=>{
+   moveTimer=0;
+   if(closed||!context||!media.size||!foreground())return;
+   const remaining=120-(Date.now()-lastMoveAt);
+   if(remaining>16){moveTimer=w.setTimeout(()=>{moveTimer=0;if(foreground())reconcile();},remaining);return;}
+   reconcile();
+  },150);
  }
  function sync(){
   prune();
   const next=enabled()&&(root.hasAttribute('inDOMFullscreen')||!!w.document.fullscreenElement||[...media.values()].some(d=>d.pageSized));
   if(next!==context){context=next;eachFrame(a=>a.sendAsyncMessage('FullscreenContext',{active:context}),!context);}
   const active=enabled()&&media.size>0&&context&&!w.document.hidden;
-  if(active&&!watch)watch=w.setInterval(()=>{if(foreground())poll(true);},350);
-  if(!active){if(watch){w.clearInterval(watch);watch=0;}if(moveTimer){w.clearTimeout(moveTimer);moveTimer=0;}epoch++;setHidden(false);}
-  poll();
+  if(!active){clearMoveTimer();epoch++;setHidden(false);return;}
+  reconcile();
  }
  function input(e){
   if(!context||!media.size){if(hidden)setHidden(false);return;}
-  epoch++;setHidden(false);lastSteadyCheck=0;
+  epoch++;setHidden(false);
   if(e?.type==='mousemove'){
-   if(!moveTimer)moveTimer=w.setTimeout(()=>{moveTimer=0;if(foreground())poll();},120);
+   lastMoveAt=Date.now();
+   scheduleMoveReconcile();
    return;
   }
-  poll();
+  if(e?.type==='mouseleave'){clearMoveTimer();return;}
+  reconcile();
  }
- function focus(e){windowActive=e.type==='activate';epoch++;setHidden(false);lastSteadyCheck=0;if(windowActive&&context&&media.size)poll();}
+ function focus(e){
+  windowActive=e.type==='activate';
+  clearMoveTimer();epoch++;setHidden(false);
+  if(windowActive&&context&&media.size)reconcile();
+ }
  const observer=new w.MutationObserver(sync);observer.observe(root,{attributes:true,attributeFilter:['inDOMFullscreen']});
  for(const n of ['mousemove','pointerdown','keydown'])w.addEventListener(n,input,true);
+ root.addEventListener?.('mouseleave',input);
  for(const n of ['activate','deactivate'])w.addEventListener(n,focus,true);
  w.addEventListener('fullscreenchange',sync,true);
  w.document.addEventListener?.('visibilitychange',sync,true);
  const popupChanged=e=>{
   if(e.target?.ownerDocument!==w.document)return;
-  if(e.type==='popupshowing'||e.type==='popupshown')openPopups.add(e.target);
-  else openPopups.delete(e.target);
+  if(e.type==='popupshowing'||e.type==='popupshown'){
+   openPopups.add(e.target);clearMoveTimer();epoch++;setHidden(false);return;
+  }
+  openPopups.delete(e.target);
   input();
  };
  for(const n of ['popupshowing','popupshown','popuphiding','popuphidden'])w.addEventListener(n,popupChanged,true);
- const probe=()=>{media.clear();openPopups.clear();epoch++;setHidden(false);sync();const fs=root.hasAttribute('inDOMFullscreen')||!!w.document.fullscreenElement;eachFrame(a=>a.sendAsyncMessage('WatchPresentation'),!fs);};
+ const probe=()=>{media.clear();openPopups.clear();clearMoveTimer();epoch++;setHidden(false);sync();const fs=root.hasAttribute('inDOMFullscreen')||!!w.document.fullscreenElement;eachFrame(a=>a.sendAsyncMessage('WatchPresentation'),!fs);};
  w.gBrowser.tabContainer.addEventListener('TabSelect',probe);
  Services.prefs.addObserver(PREF,probe);
  const controller={presentation(global,data){
    if(data.video)media.set(global,data);else media.delete(global);sync();
+  },uiState(global,data){
+   if(!enabled()||!context||!media.size||!foreground()){if(hidden)setHidden(false);return;}
+   if(data?.visible){
+    if(!hidden)return;
+    if(media.size===1&&media.has(global)){epoch++;setHidden(false);return;}
+    reconcile();
+    return;
+   }
+   if(!hidden)reconcile();
   },activity:input,state(global){if(context)try{const a=getActor(global,true);if(a)a.sendAsyncMessage('CursorIdle',{idle:hidden});}catch{}},
-  status:()=>({controller:'css-cursor-sync',independentIdleTimer:false,mediaFrames:media.size,idle:hidden,lastPolicy,foreground:foreground(),parentFullscreen:context,native:nativeCursorStatus()})};
+  status:()=>({controller:'event-cursor-sync',independentIdleTimer:false,polling:false,mediaFrames:media.size,idle:hidden,lastPolicy,foreground:foreground(),parentFullscreen:context,native:nativeCursorStatus()})};
  controllers.set(w,controller);
- w.addEventListener('unload',()=>{closed=true;epoch++;media.clear();openPopups.clear();if(watch){w.clearInterval(watch);watch=0;}if(moveTimer){w.clearTimeout(moveTimer);moveTimer=0;}if(logTimer){w.clearTimeout(logTimer);logTimer=0;}setHidden(false);observer.disconnect();Services.prefs.removeObserver(PREF,probe);for(const n of ['mousemove','pointerdown','keydown'])w.removeEventListener(n,input,true);for(const n of ['activate','deactivate'])w.removeEventListener(n,focus,true);w.removeEventListener('fullscreenchange',sync,true);w.document.removeEventListener?.('visibilitychange',sync,true);for(const n of ['popupshowing','popupshown','popuphiding','popuphidden'])w.removeEventListener(n,popupChanged,true);w.gBrowser.tabContainer.removeEventListener('TabSelect',probe);},{once:true});
+ w.addEventListener('unload',()=>{closed=true;epoch++;media.clear();openPopups.clear();clearMoveTimer();if(logTimer){w.clearTimeout(logTimer);logTimer=0;}setHidden(false);observer.disconnect();Services.prefs.removeObserver(PREF,probe);for(const n of ['mousemove','pointerdown','keydown'])w.removeEventListener(n,input,true);root.removeEventListener?.('mouseleave',input);for(const n of ['activate','deactivate'])w.removeEventListener(n,focus,true);w.removeEventListener('fullscreenchange',sync,true);w.document.removeEventListener?.('visibilitychange',sync,true);for(const n of ['popupshowing','popupshown','popuphiding','popuphidden'])w.removeEventListener(n,popupChanged,true);w.gBrowser.tabContainer.removeEventListener('TabSelect',probe);},{once:true});
  record('loaded');probe();return controller;
 }

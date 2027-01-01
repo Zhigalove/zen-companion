@@ -236,6 +236,35 @@ struct MainView: View {
             Text("Прозрачнее")
           }.font(.caption).foregroundStyle(.secondary)
         }.disabled(!model.settings.enabled)
+        Picker(
+          "Стекло",
+          selection: Binding(
+            get: {
+              let v = model.settings.windowMaterialValue
+              return [1, 3, 0].contains(v) ? v : 1
+            },
+            set: {
+              model.settings.windowMaterial = $0
+              model.save()
+            })
+        ) {
+          Text("Глубокое").tag(1)
+          Text("Мягкое").tag(3)
+          Text("Спокойное").tag(0)
+        }.pickerStyle(.segmented).disabled(!model.settings.enabled || model.settings.transparency == 0)
+        Picker(
+          "Вкладка",
+          selection: Binding(
+            get: { model.settings.tabStyleValue },
+            set: {
+              model.settings.tabStyle = $0
+              model.save()
+            })
+        ) {
+          Text("Чистая").tag("clean")
+          Text("Стекло").tag("glass")
+          Text("Карточка").tag("card")
+        }.pickerStyle(.segmented).disabled(!model.settings.enabled)
       }.padding(20).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 16))
       HStack(alignment: .top, spacing: 10) {
         Image(

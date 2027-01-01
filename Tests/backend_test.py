@@ -24,8 +24,11 @@ def run(*args,ok=True):
 # A legacy settings file has no appearance field; preserving the slider is required.
 run('--set','70','--appearance','universal')
 assert json.loads((profile/'ultimate-glass-settings.json').read_text())['appearance']=='system'
-run('--set','70','--appearance','glass')
-assert json.loads((profile/'ultimate-glass-settings.json').read_text())['appearance']=='system'
+run('--set','70','--appearance','glass','--material','3','--tab-style','clean')
+s_mat=json.loads((profile/'ultimate-glass-settings.json').read_text())
+assert s_mat['appearance']=='system' and s_mat['windowMaterial']==3 and s_mat['tabStyle']=='clean'
+run('--material','9',ok=False)
+run('--tab-style','neon',ok=False)
 (profile/'ultimate-glass-settings.json').unlink()
 before={str(p.relative_to(profile)):p.read_bytes() for p in profile.rglob('*') if p.is_file()}
 run('--install');settings=json.loads((profile/'ultimate-glass-settings.json').read_text());assert settings['transparency']==70
@@ -36,6 +39,11 @@ user_js_after=(profile/'user.js').read_text()
 assert '// Hardware profile:' in user_js_after
 assert 'browser.sessionhistory.max_total_viewers' in user_js_after
 assert 'zen.browser-toolbar.tint-from-page' in user_js_after
+assert 'zen.widget.macos.window-vibrancy' in user_js_after
+assert 'zen.widget.macos.window-material' in user_js_after
+assert 'zen.view.grey-out-inactive-windows' in user_js_after
+assert 'widget.macos.native-popovers' in user_js_after
+assert 'widget.macos.native-context-menus' in user_js_after
 assert 'media.hardware-video-decoding.enabled' in user_js_after
 assert 'gfx.core-animation.specialize-video' in user_js_after
 assert 'media.hevc.enabled' in user_js_after

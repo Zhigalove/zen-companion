@@ -2,11 +2,17 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 let settings, modified=0, ack;
 const preferences=new Map();
+const cleared=new Set();
 const style=new Map();
 globalThis.Ci={nsIFile:{}};
 globalThis.Services={
  dirsvc:{get:()=>({path:'/profile'})},
- prefs:{setStringPref(k,v){preferences.set(k,v)},setBoolPref(){},clearUserPref(){}},
+ prefs:{
+  setStringPref(k,v){cleared.delete(k);preferences.set(k,v)},
+  setBoolPref(k,v){cleared.delete(k);preferences.set(k,v)},
+  setIntPref(k,v){cleared.delete(k);preferences.set(k,v)},
+  clearUserPref(k){preferences.delete(k);cleared.add(k)}
+ },
  wm:{getEnumerator:()=>[{document:{documentElement:{style:{setProperty:(k,v)=>style.set(k,v)}},getElementById:()=>null}}]},
  appinfo:{version:'test',appBuildID:'build'}
 };
@@ -18,10 +24,12 @@ for(const transparency of [100,40,0,70]){
  assert.equal(style.get('--lg-transparency'),transparency+'%');
  assert.equal(ack.transparency,transparency);
  assert.equal(ack.revision,settings.revision);
+ assert.equal(preferences.get('zen.widget.macos.window-vibrancy'),transparency>0);
+ assert.equal(preferences.get('zen.view.grey-out-inactive-windows'),true);
 }
 const css=await readFile(new URL('../Resources/Payload/chrome.css',import.meta.url),'utf8');
 const fills=[...css.matchAll(/max\(4%, calc\(100% - var\(--lg-transparency\) \* (1\.285714)\)\)/g)];
-assert.equal(fills.length,5,'Every adjustable material must retain a minimum fill');
+assert.equal(fills.length,4,'Every adjustable floating material must retain a minimum fill');
 for(const [,factor] of fills){
  const fill=t=>Math.max(4,100-t*Number(factor??1));
  assert.equal(fill(0),100);
@@ -52,10 +60,57 @@ console.log('PASS: native fullscreen alone cannot enable the floating sidebar ma
 for(const appearance of ['light','dark','system','universal','glass',undefined,'invalid']){
  settings={...settings,appearance,revision:String(++modified)};
  await readSettings();
- assert.equal(preferences.get('mod.zenliquid.appearance'),['light','dark','system'].includes(appearance)?appearance:'system');
- assert.equal(ack.appearance,['light','dark','system'].includes(appearance)?appearance:'system');
+ const expected=['light','dark','system'].includes(appearance)?appearance:'system';
+ assert.equal(preferences.get('mod.zenliquid.appearance'),expected);
+ assert.equal(ack.appearance,expected);
+ assert.equal(preferences.get('zen.view.window.scheme'),expected==='dark'?0:expected==='light'?1:2);
 }
-console.log('PASS: appearance switches live and legacy settings retain glass');
+console.log('PASS: appearance switches live and syncs native macOS window scheme');
+
+for(const [input,expected] of [[0,0],[1,1],[3,3],[6,6],[99,1],[-1,1],[undefined,1]]){
+ settings={...settings,windowMaterial:input,revision:String(++modified)};
+ await readSettings();
+ assert.equal(preferences.get('zen.widget.macos.window-material'),expected);
+ assert.equal(ack.windowMaterial,expected);
+}
+for(const [input,expected] of [['clean','clean'],['glass','glass'],['card','card'],['invalid','glass'],[undefined,'glass']]){
+ settings={...settings,tabStyle:input,revision:String(++modified)};
+ await readSettings();
+ assert.equal(preferences.get('mod.zenliquid.tab-style'),expected);
+ assert.equal(ack.tabStyle,expected);
+}
+assert.ok(!css.includes('inset 0 0 0 2px'),'Selected tab must not use thick 2px rim');
+assert.ok(css.includes('@media -moz-pref("mod.zenliquid.tab-style", "clean")'));
+assert.ok(css.includes('@media -moz-pref("mod.zenliquid.tab-style", "card")'));
+assert.ok(css.includes('#navigator-toolbox .tabbrowser-tab[zen-essential="true"]:is([selected], [visuallyselected]) > .tab-stack > .tab-background::after'));
+assert.ok(css.includes('background-image: var(--zen-essential-tab-icon) !important;'));
+settings={...settings,enabled:false,revision:String(++modified)};
+await readSettings();
+assert.ok(cleared.has('zen.widget.macos.window-vibrancy'));
+assert.ok(cleared.has('zen.widget.macos.window-material'));
+assert.ok(cleared.has('zen.view.window.scheme'));
+console.log('PASS: native macOS window material and active tab styles switch live and clear on disable');
 
 assert.ok(css.includes('-moz-pref("mod.zenliquid.appearance", "dark")'));
 console.log('PASS: retired appearance values migrate to glass');
+
+const pinnedFsPrefix=':root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox';
+const pinnedFsBackdrop=css.slice(css.indexOf(pinnedFsPrefix+'::before {'));
+const pinnedFsBackdropBody=pinnedFsBackdrop.slice(0,pinnedFsBackdrop.indexOf('}'));
+assert.ok(pinnedFsBackdropBody.includes('left: var(--zen-compact-float) !important;'));
+assert.ok(pinnedFsBackdropBody.includes('right: var(--zen-compact-float) !important;'));
+assert.ok(pinnedFsBackdropBody.includes('background: var(--lg-surface) !important;'));
+assert.ok(pinnedFsBackdropBody.includes('backdrop-filter: var(--lg-filter) !important;'));
+assert.ok(pinnedFsBackdropBody.includes('border-radius: 18px !important;'));
+assert.ok(pinnedFsBackdropBody.includes('z-index: -1 !important;'));
+const pinnedFsTitlebar=css.slice(css.indexOf(pinnedFsPrefix+' #titlebar {'));
+const pinnedFsTitlebarBody=pinnedFsTitlebar.slice(0,pinnedFsTitlebar.indexOf('}'));
+assert.ok(pinnedFsTitlebarBody.includes('background: transparent !important;'));
+assert.ok(pinnedFsTitlebarBody.includes('backdrop-filter: none !important;'));
+assert.ok(pinnedFsTitlebarBody.includes('box-shadow: none !important;'));
+assert.ok(css.includes(pinnedFsPrefix+' > :is(#zen-sidebar-top-buttons, #nav-bar) {'));
+const pinnedFsNavbar=css.slice(css.indexOf(pinnedFsPrefix+' > #nav-bar {'));
+const pinnedFsNavbarBody=pinnedFsNavbar.slice(0,pinnedFsNavbar.indexOf('}'));
+assert.ok(pinnedFsNavbarBody.includes('position: relative !important;'),'#nav-bar must not inherit position: fixed from #navigator-toolbox');
+assert.ok(css.includes(pinnedFsPrefix+':not(:hover):not(:focus-within):not([has-popup-menu]):not([movingtab]):not([zen-user-show])::before'));
+console.log('PASS: pinned fullscreen sidebar paints one unified glass slab behind top buttons, nav-bar and titlebar');

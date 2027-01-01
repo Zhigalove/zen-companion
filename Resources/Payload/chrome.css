@@ -1,5 +1,5 @@
 @media not -moz-pref("mod.zenliquid.app-disabled") {
-/* Ultimate Liquid Glass 2.3.54. Browser chrome only; no website styles.
+/* Ultimate Liquid Glass 2.3.56. Browser chrome only; no website styles.
  * CSS interpretation of Apple's material hierarchy, not native AppKit Liquid Glass.
  */
 @-moz-document url-prefix("chrome://browser/content/browser"), url("chrome://global/content/pictureinpicture/player.xhtml") {
@@ -64,11 +64,9 @@
   --toolbar-color: var(--lg-text) !important;
   --toolbarbutton-hover-background: var(--lg-hover) !important;
   --toolbarbutton-active-background: var(--lg-selected) !important;
-  --arrowpanel-background: var(--lg-fill) !important;
+  --arrowpanel-background: transparent !important;
   --arrowpanel-color: var(--lg-text) !important;
-  --arrowpanel-border-color: var(--lg-edge) !important;
-  --arrowpanel-border-radius: 18px !important;
-  --panel-border-radius: 18px !important;
+  --arrowpanel-border-color: transparent !important;
 }
 #zen-browser-background,
 #zen-browser-background::before,
@@ -105,7 +103,7 @@ body {
   background-image: none !important;
 }
 
-/* Opaque window canvas: disable behind-window desktop vibrancy to keep WindowServer lean. */
+/* Prevent Gecko MOZVibrantView from stacking a second NSVisualEffectView above ZenWindowMaterialView. */
 body::after {
   appearance: none !important;
   -moz-default-appearance: none !important;
@@ -140,16 +138,10 @@ zen-library .zen-browser-generic-background::after {
 }
 zen-library .zen-browser-grain { display: none !important; }
 
-/* Library uses one material in desktop windows, no nested opaque sheets. */
+/* Library sits on the native macOS window material, no CSS backdrop-filter or nested opaque sheets. */
 :root:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]) zen-library {
-  --lg-fill: color-mix(in srgb, var(--lg-tint) max(4%, calc(100% - var(--lg-transparency) * 1.285714)), transparent);
-  background: var(--lg-fill) !important;
-  backdrop-filter: blur(9px) saturate(130%) contrast(.6) brightness(calc(226.6667% - var(--lg-transparency) * .666667)) !important;
-}
-@media ((-moz-pref("mod.zenliquid.appearance", "dark")) or ((-moz-system-dark-theme) and (not -moz-pref("mod.zenliquid.appearance", "light")))) {
-  :root:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]) zen-library {
-    backdrop-filter: blur(9px) saturate(130%) contrast(.75) brightness(calc(23.3333% + var(--lg-transparency) * .666667)) !important;
-  }
+  background: color-mix(in srgb, var(--lg-canvas) calc(100% - var(--lg-transparency)), transparent) !important;
+  backdrop-filter: none !important;
 }
 :root:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]) zen-library :is(#zen-library-panel, #zen-library-content) {
   background: transparent !important;
@@ -198,13 +190,29 @@ zen-library .zen-browser-grain { display: none !important; }
   background-color: light-dark(#ffffff, #1c1b22) !important;
 }
 
-/* Opaque neutral window canvas in all window modes; only floating surfaces
- * (compact/fullscreen tab sidebar, open urlbar, menus, panels, toasts) stay translucent. */
+/* Native macOS behind-window vibrancy (ZenWindowMaterialView) backs normal desktop
+ * windows; transparency slider blends a plain tint veil with zero CSS backdrop blur.
+ * Fullscreen Spaces keep an opaque neutral canvas. */
 :root, body {
   background: var(--lg-canvas) !important;
 }
+:root:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]) {
+  background: transparent !important;
+}
+:root:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]) body {
+  background: color-mix(in srgb, var(--lg-canvas) calc(100% - var(--lg-transparency)), transparent) !important;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]),
+  :root:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]) body {
+    background: var(--lg-canvas) !important;
+  }
+}
 :root[zen-has-empty-tab="true"] #zen-appcontent-wrapper {
   background: var(--lg-canvas) !important;
+}
+:root[zen-has-empty-tab="true"]:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]) #zen-appcontent-wrapper {
+  background: transparent !important;
 }
 #zen-main-app-wrapper, #zen-appcontent-wrapper {
   background-color: transparent !important;
@@ -212,7 +220,6 @@ zen-library .zen-browser-grain { display: none !important; }
 }
 :root:not([zen-compact-mode="true"]):not([inDOMFullscreen]) #navigator-toolbox,
 #navigator-toolbox .zen-toolbar-background,
-#sidebar-box,
 #zen-sidebar-web-panel,
 #zen-toast-container > .zen-toast,
 #urlbar[open] .urlbar-background,
@@ -223,6 +230,14 @@ zen-library .zen-browser-grain { display: none !important; }
   border: 0 !important;
   border-radius: 18px !important;
   box-shadow: var(--lg-shadow) !important;
+}
+/* Bookmarks/history sidebar sits on the native window canvas: no CSS backdrop blur. */
+#sidebar-box {
+  background: transparent !important;
+  color: var(--lg-text) !important;
+  backdrop-filter: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
 }
 /* Navigation must stay readable even above a black/white page at the maximum
  * transparency setting. Pair the local material with local text tokens rather
@@ -272,14 +287,11 @@ zen-library .zen-browser-grain { display: none !important; }
   border-radius: 0 !important;
   box-shadow: none !important;
 }
-/* Pinned navigation and the page frame share the opaque window canvas.
- * Floating compact panels keep their own translucent glass material above the web page. */
+/* Pinned navigation and the page frame share the native macOS window vibrancy
+ * painted on body. Floating compact panels keep their own translucent glass above pages. */
 :root:not([zen-compact-mode="true"]):not([inDOMFullscreen]) #navigator-toolbox {
   background: transparent !important;
   backdrop-filter: none !important;
-}
-:root:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]):not([zen-compact-mode="true"]) body {
-  background: var(--lg-canvas) !important;
 }
 /* A quiet tonal fill separates the address field without drawing a contour. */
 /* Keep the native translated-language label without its opaque badge. */
@@ -414,12 +426,25 @@ panel input::placeholder, panel textarea::placeholder {
   color: var(--lg-text) !important;
   opacity: 1 !important;
 }
-#navigator-toolbox .tabbrowser-tab[selected] .tab-background {
-  /* Match the player material, with a quiet edge rather than a double rim. */
+#navigator-toolbox .tabbrowser-tab[selected] .tab-background,
+#navigator-toolbox .tabbrowser-tab[zen-essential="true"]:is([selected], [visuallyselected]) > .tab-stack > .tab-background {
+  /* Match the player material, with a quiet Apple-style edge rather than a thick rim. */
   background: color-mix(in srgb, light-dark(#f7f9fc, #596575) calc(84% - var(--lg-transparency) * .22), transparent) !important;
   border: 0 !important;
   outline: none !important;
-  box-shadow: inset 0 0 0 2px light-dark(#ffffff18, #e8eef812) !important;
+  box-shadow: none !important;
+}
+/* Keep active Essentials crisp in Apple style: suppress Zen's opaque inner slab
+ * (::before) and turn ::after's favicon layer into a soft ambient glow inside the tile. */
+#navigator-toolbox .tabbrowser-tab[zen-essential="true"]:is([selected], [visuallyselected]) > .tab-stack > .tab-background::before {
+  display: none !important;
+  content: none !important;
+}
+#navigator-toolbox .tabbrowser-tab[zen-essential="true"]:not([selected]):not([visuallyselected]) > .tab-stack > .tab-background {
+  background: light-dark(rgba(0, 0, 0, .05), rgba(255, 255, 255, .055)) !important;
+}
+#navigator-toolbox .tabbrowser-tab[zen-essential="true"]:not([selected]):not([visuallyselected]):hover > .tab-stack > .tab-background {
+  background: light-dark(rgba(0, 0, 0, .09), rgba(255, 255, 255, .10)) !important;
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   #navigator-toolbox .tabbrowser-tab[selected] .tab-background {
@@ -452,43 +477,86 @@ panel input::placeholder, panel textarea::placeholder {
   border: 0 !important;
   box-shadow: 0 2px 8px #0000000a !important;
 }
-/* Floating navigation can be almost white over a white page. Use a subtle
- * foreground-derived tint there, rather than another white translucent slab.
- * Use this material for active tabs in every mode; player uses the same material in every mode. Skip accessibility override modes. */
+/* Active tab & sidebar media card styles (selectable live in Companion):
+ * - glass (default): Tahoe-style glass pill with 0.5px hairline edge and top specular highlight.
+ * - clean: native Finder/Safari flat tonal selection without border.
+ * - card: quiet MacLoad-style card with subtle 0.5px edge and flat neutral fill. */
 @media (not (prefers-reduced-transparency: reduce)) and (not (prefers-contrast: more)) and (not (forced-colors: active)) {
   #navigator-toolbox {
-    --lg-floating-card: light-dark(
-      color-mix(in srgb, #9fbce8 calc(28% - var(--lg-transparency) * .06), transparent),
-      color-mix(in srgb, #e5efff calc(16% - var(--lg-transparency) * .04), transparent)
+    --lg-floating-card: linear-gradient(
+      180deg,
+      light-dark(rgba(255, 255, 255, .84), rgba(255, 255, 255, .14)),
+      light-dark(rgba(255, 255, 255, .66), rgba(255, 255, 255, .085))
     );
-    --lg-floating-edge: light-dark(#8ba9d018, #e5efff20);
+    --lg-floating-shadow:
+      inset 0 0 0 0.5px light-dark(rgba(0, 0, 0, .07), rgba(255, 255, 255, .11)),
+      inset 0 0.5px 0 light-dark(rgba(255, 255, 255, .92), rgba(255, 255, 255, .24)),
+      0 1px 3px light-dark(rgba(0, 0, 0, .08), rgba(0, 0, 0, .18));
+    --lg-essential-card: linear-gradient(
+      180deg,
+      light-dark(rgba(255, 255, 255, .92), rgba(255, 255, 255, .21)),
+      light-dark(rgba(255, 255, 255, .76), rgba(255, 255, 255, .13))
+    );
+    --lg-essential-shadow:
+      inset 0 0 0 0.5px light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .18)),
+      inset 0 0.5px 0 light-dark(rgba(255, 255, 255, .96), rgba(255, 255, 255, .34)),
+      0 2px 6px light-dark(rgba(0, 0, 0, .09), rgba(0, 0, 0, .24));
+    --lg-essential-glow-opacity: .38;
+  }
+  @media -moz-pref("mod.zenliquid.tab-style", "clean") {
+    #navigator-toolbox {
+      --lg-floating-card: light-dark(rgba(255, 255, 255, .72), rgba(255, 255, 255, .12));
+      --lg-floating-shadow: 0 1px 3px light-dark(rgba(0, 0, 0, .08), rgba(0, 0, 0, 0));
+      --lg-essential-card: light-dark(rgba(255, 255, 255, .86), rgba(255, 255, 255, .19));
+      --lg-essential-shadow: 0 1px 4px light-dark(rgba(0, 0, 0, .09), rgba(0, 0, 0, .18));
+      --lg-essential-glow-opacity: .30;
+    }
+  }
+  @media -moz-pref("mod.zenliquid.tab-style", "card") {
+    #navigator-toolbox {
+      --lg-floating-card: light-dark(rgba(255, 255, 255, .70), rgba(255, 255, 255, .125));
+      --lg-floating-shadow: inset 0 0 0 0.5px light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .13));
+      --lg-essential-card: light-dark(rgba(255, 255, 255, .84), rgba(255, 255, 255, .17));
+      --lg-essential-shadow: inset 0 0 0 1px light-dark(rgba(0, 0, 0, .09), rgba(255, 255, 255, .18));
+      --lg-essential-glow-opacity: .34;
+    }
   }
   #navigator-toolbox .tabbrowser-tab[selected] .tab-background {
     background: var(--lg-floating-card) !important;
-    box-shadow: inset 0 0 0 2px var(--lg-floating-edge) !important;
+    box-shadow: var(--lg-floating-shadow) !important;
+  }
+  #navigator-toolbox .tabbrowser-tab[zen-essential="true"]:is([selected], [visuallyselected]) > .tab-stack > .tab-background {
+    background: var(--lg-essential-card) !important;
+    box-shadow: var(--lg-essential-shadow) !important;
+    overflow: hidden !important;
+    position: relative !important;
+  }
+  #navigator-toolbox .tabbrowser-tab[zen-essential="true"]:is([selected], [visuallyselected]) > .tab-stack > .tab-background::after {
+    content: "" !important;
+    display: block !important;
+    position: absolute !important;
+    inset: -14px !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+    background-image: var(--zen-essential-tab-icon) !important;
+    background-size: 46% !important;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
+    background-clip: border-box !important;
+    filter: blur(16px) saturate(145%) !important;
+    opacity: var(--lg-essential-glow-opacity) !important;
+    pointer-events: none !important;
+    z-index: 0 !important;
+  }
+  #navigator-toolbox .tabbrowser-tab[selected] .tab-label {
+    font-weight: 500 !important;
   }
   #zen-media-controls-toolbar .zen-media-card {
     background: var(--lg-floating-card) !important;
     --zen-sidebar-notification-bg: var(--lg-floating-card);
-    box-shadow: inset 0 0 0 2px var(--lg-floating-edge), 0 2px 6px #00000006 !important;
-  }
-  /* Light mode: softly tinted glass shared by selected tabs and media.
-   * Keep separation tonal, without a white slab or stacked dark shadows. */
-  @media not ((-moz-pref("mod.zenliquid.appearance", "dark")) or ((-moz-system-dark-theme) and (not -moz-pref("mod.zenliquid.appearance", "light")))) {
-    #navigator-toolbox {
-      --lg-floating-card: color-mix(in srgb, #eaf0f9 calc(55% - var(--lg-transparency) * .12), transparent);
-      --lg-floating-edge: #829bc224;
-    }
-    #navigator-toolbox .tabbrowser-tab[selected] .tab-background,
-    #zen-media-controls-toolbar .zen-media-card {
-      box-shadow: inset 0 0 0 2px var(--lg-floating-edge), 0 1px 4px #26344a06 !important;
-    }
-    #navigator-toolbox .tabbrowser-tab[selected] .tab-background {
-      background: var(--lg-floating-card) !important;
-    }
-    #navigator-toolbox .tabbrowser-tab[selected] .tab-label {
-      font-weight: 600 !important;
-    }
+    box-shadow: var(--lg-floating-shadow) !important;
   }
 }
 /* Translucent cards must not reveal controls from the native background stack.
@@ -544,14 +612,30 @@ panel input::placeholder, panel textarea::placeholder {
 #urlbar:focus-within .urlbar-background {
   outline: none !important;
 }
-/* Preserve native menu geometry, roles, disabled states and warning semantics. */
+/* Native macOS popovers and menus: let AppKit paint system vibrancy/glass
+ * with native rounding and window shadow; blend only a plain tint veil. */
+panel, menupopup {
+  appearance: auto !important;
+  -moz-default-appearance: menupopup !important;
+  background: transparent !important;
+  --panel-box-shadow: none !important;
+  --panel-box-shadow-margin: 0px !important;
+  --panel-background-color: transparent !important;
+  --panel-border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
 panel::part(content), menupopup {
-  background: var(--lg-surface) !important;
+  background: color-mix(in srgb, var(--lg-canvas) calc(100% - var(--lg-transparency)), transparent) !important;
   color: var(--lg-text) !important;
-  backdrop-filter: var(--lg-filter) !important;
+  backdrop-filter: none !important;
   border: 0 !important;
-  border-radius: 18px !important;
-  box-shadow: var(--lg-shadow) !important;
+  box-shadow: none !important;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  panel::part(content), menupopup {
+    background: var(--lg-canvas) !important;
+  }
 }
 menupopup :is(menu, menuitem) { border-radius: 7px !important; }
 panel .subviewbutton:not([disabled]):hover { background-color: var(--lg-hover) !important; }
@@ -600,6 +684,21 @@ findbar .findbar-container {
 }
 @media (forced-colors: active) {
   #statuspanel > #statuspanel-label { background: Canvas !important; color: CanvasText !important; box-shadow: none !important; }
+}
+/* At 0% transparency disable every residual CSS backdrop-filter so WebRender
+ * performs zero blur readbacks under opaque chrome surfaces. */
+@media -moz-pref("mod.zenliquid.transparency", "0%") {
+  :root, #navigator-toolbox {
+    --lg-filter: none;
+  }
+  #urlbar:is([open], [breakout-extend="true"]) .urlbar-background,
+  panel::part(content), menupopup,
+  findbar, #statuspanel > #statuspanel-label,
+  #sidebar-box, #zen-sidebar-web-panel,
+  #zen-toast-container > .zen-toast,
+  .zen-glance-sidebar-container {
+    backdrop-filter: none !important;
+  }
 }
 /* Hide only the resize indicator; retain hit testing and dragging. */
 #zen-sidebar-splitter { opacity: 0 !important; }
@@ -762,12 +861,57 @@ findbar .findbar-container {
 :root:is([zen-compact-mode="true"], [inDOMFullscreen]):not([customizing]) #navigator-toolbox .zen-toolbar-background {
   display: none !important;
 }
+/* Pinned sidebar in DOM fullscreen: Zen keeps #zen-sidebar-top-buttons and
+ * #nav-bar outside #titlebar as direct children of #navigator-toolbox.
+ * Draw one unified glass surface behind all of them inside the slide-out gutters. */
+:root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox::before {
+  content: "" !important;
+  position: absolute !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  left: var(--zen-compact-float) !important;
+  right: var(--zen-compact-float) !important;
+  background: var(--lg-surface) !important;
+  backdrop-filter: var(--lg-filter) !important;
+  border: 0 !important;
+  outline: none !important;
+  border-radius: 18px !important;
+  box-shadow: inset 0 0 0 1px var(--lg-edge), var(--lg-shadow) !important;
+  pointer-events: none !important;
+  z-index: -1 !important;
+}
+:root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox #titlebar {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+:root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox > :is(#zen-sidebar-top-buttons, #nav-bar) {
+  box-sizing: border-box !important;
+  width: var(--zen-sidebar-width, 230px) !important;
+  padding-inline: var(--zen-toolbox-padding) !important;
+}
+:root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox > #zen-sidebar-top-buttons {
+  margin: var(--zen-toolbox-padding) 0 calc(var(--zen-toolbox-padding) / 2) 0 !important;
+}
+/* Zen sets `position: inherit` on #nav-bar (zen-browser-ui.css). When pinned
+ * #navigator-toolbox becomes `position: fixed` in DOM fullscreen, #nav-bar
+ * inherits `position: fixed`, leaves flex flow and overlaps #zen-sidebar-top-buttons. */
+:root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox > #nav-bar {
+  position: relative !important;
+  margin: 0 !important;
+}
 /* Drop heavy backdrop-filter and shadow whenever floating sidebar is off-screen
  * (both in DOM fullscreen and in hidden compact mode), keeping hover/open glass smooth. */
 :root[inDOMFullscreen] #navigator-toolbox:not(:hover):not(:focus-within):not([has-popup-menu]):not([movingtab]):not([zen-user-show]) #titlebar,
+:root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox:not(:hover):not(:focus-within):not([has-popup-menu]):not([movingtab]):not([zen-user-show])::before,
 :root[zen-compact-mode="true"]:not([customizing]):not([inDOMFullscreen]):not([zen-renaming-tab="true"]) #navigator-toolbox:not([animate="true"]):not([zen-has-hover]):not([zen-user-show]):not([has-popup-menu]):not([movingtab]):not([zen-compact-mode-active]):not(:hover):not(:focus-within) #titlebar {
   backdrop-filter: none !important;
   box-shadow: none !important;
+}
+:root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox:not(:hover):not(:focus-within):not([has-popup-menu]):not([movingtab]):not([zen-user-show])::before,
+:root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox:not(:hover):not(:focus-within):not([has-popup-menu]):not([movingtab]):not([zen-user-show]) > :is(#zen-sidebar-top-buttons, #nav-bar) {
+  visibility: hidden !important;
 }
 :root:is([inDOMFullscreen], [macOSNativeFullscreen]) :is(findbar, #statuspanel > #statuspanel-label) {
   backdrop-filter: none !important;

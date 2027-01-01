@@ -5,19 +5,30 @@ const {UltimateGlassVideoChild}=await import('../Resources/Payload/video-compani
 const a=new UltimateGlassVideoChild();let opacity='0',hit;
 const rect={left:0,top:0,right:1000,bottom:600,width:1000,height:600};
 const panel={isConnected:true,getBoundingClientRect:()=>rect,parentElement:null,getRootNode:()=>({host:null})};
-const root={contains:n=>n===video,querySelector:s=>s.endsWith('button')?{}:panel};
+const rootAttrs=new Map();
+const root={contains:n=>n===video,querySelector:s=>s.endsWith('button')?{}:panel,setAttribute:(k,v)=>rootAttrs.set(k,v),removeAttribute:k=>rootAttrs.delete(k)};
 const video={isConnected:true,matches:()=>true,closest:s=>s==='.aon-fs-ui'?root:null,getBoundingClientRect:()=>rect};
+const emitted=[];
+a.sendAsyncMessage=(name,data)=>emitted.push({name,data});
+a.chromeFullscreen=true;
 hit=video;a.presentationVideo={get:()=>video};
 a.contentWindow={innerWidth:1000,innerHeight:600,mozInnerScreenX:0,mozInnerScreenY:0,devicePixelRatio:2,getComputedStyle:n=>n===panel?{opacity,visibility:'visible',display:'flex'}:{cursor:'pointer'}};
 a.document={elementFromPoint:()=>hit};
 assert.deepEqual(a.syncPlayerUI(),{visible:false,source:'animeon-controls'});
+assert.equal(rootAttrs.has('data-ultimate-cursor-none'),true,'hidden AnimeOn controls apply CSS cursor:none marker');
+assert.equal(emitted.length,1,'first hidden UI state emits one PlayerUIStateChanged edge');
+assert.deepEqual(emitted[0],{name:'PlayerUIStateChanged',data:{visible:false,source:'animeon-controls'}});
 assert.equal(a.readCursor({x:1000,y:300}).css,'none','last device pixel follows hidden controls');
+assert.equal(emitted.length,1,'repeated unchanged UI state does not emit duplicate IPC');
 opacity='1';assert.equal(a.syncPlayerUI().visible,true);
+assert.equal(rootAttrs.has('data-ultimate-cursor-none'),false,'visible AnimeOn controls remove CSS cursor:none marker');
+assert.equal(emitted.length,2,'visible transition emits PlayerUIStateChanged edge');
+assert.deepEqual(emitted[1],{name:'PlayerUIStateChanged',data:{visible:true,source:'animeon-controls'}});
 assert.equal(a.readCursor({x:1000,y:300}).css,'pointer','visible controls restore cursor');
 opacity='0';hit={localName:'div'};
 assert.equal(a.readCursor({x:1000,y:300}).css,'pointer','unrelated overlays do not hide cursor');
 assert.equal(a.readCursor({x:1001,y:300}).inside,false);
-console.log('PASS AnimeOn fade state, PiP visibility, right boundary and unrelated surfaces');
+console.log('PASS AnimeOn fade state, CSS cursor:none marker, edge IPC, PiP visibility, right boundary and unrelated surfaces');
 
 // Cursor state is independent of the player's controls state.
 const attrs=new Map();

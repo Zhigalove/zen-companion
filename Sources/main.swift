@@ -8,8 +8,8 @@ func argument(_ flag: String) -> String? {
 }
 if args.contains(
   where: [
-    "--verify-update", "--hardware", "--guard", "--status", "--install", "--set", "--auto-apply",
-    "--restore", "--uninstall",
+    "--verify-update", "--hardware", "--guard", "--status", "--install", "--set", "--material",
+    "--tab-style", "--auto-apply", "--restore", "--uninstall",
   ].contains)
 {
   do {
@@ -50,13 +50,27 @@ if args.contains(
       try backend.install()
       if args.contains("--install-guard") { try backend.installGuard() }
     }
-    if args.contains("--set") || args.contains("--auto-apply") {
+    if args.contains("--set") || args.contains("--auto-apply") || args.contains("--material")
+      || args.contains("--tab-style")
+    {
       var s = backend.preferences()
       if let value = argument("--set") {
         guard let n = Int(value), (0...100).contains(n) else {
           throw UGError(message: "Прозрачность должна быть от 0 до 100")
         }
         s.transparency = n
+      }
+      if let mat = argument("--material") {
+        guard let m = Int(mat), (0...6).contains(m) else {
+          throw UGError(message: "Материал окна должен быть от 0 до 6")
+        }
+        s.windowMaterial = m
+      }
+      if let style = argument("--tab-style") {
+        guard ["glass", "clean", "card"].contains(style) else {
+          throw UGError(message: "Стиль вкладки должен быть glass, clean или card")
+        }
+        s.tabStyle = style
       }
       if let mode = argument("--appearance") { s.appearance = mode }
       if let on = argument("--enabled") { s.enabled = on == "true" }
