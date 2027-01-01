@@ -99,18 +99,6 @@ export function createPipLifecycle(w, pip, onSourceClosed = () => {}) {
 
   w.gBrowser?.tabContainer?.addEventListener('TabClose', tabClose, true);
 
-  let origRemoveTab = null;
-  if (typeof w.gBrowser?.removeTab === 'function') {
-    origRemoveTab = w.gBrowser.removeTab;
-    w.gBrowser.removeTab = function(tab, options) {
-      if (!options?.adoptedByTab) {
-        const b = tab?.linkedBrowser;
-        if (b) closeSource(b);
-      }
-      return origRemoveTab.apply(this, arguments);
-    };
-  }
-
   return {
     retire,
     closeSource,
@@ -153,9 +141,6 @@ export function createPipLifecycle(w, pip, onSourceClosed = () => {}) {
     },
     stop() {
       w.gBrowser?.tabContainer?.removeEventListener('TabClose', tabClose, true);
-      if (origRemoveTab && w.gBrowser) {
-        w.gBrowser.removeTab = origRemoveTab;
-      }
     }
   };
 }

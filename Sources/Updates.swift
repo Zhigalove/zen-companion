@@ -37,9 +37,12 @@ enum Updates {
     guard http.statusCode == 200, data.count < 100_000 else {
       throw UGError(message: "Не удалось проверить обновления на GitHub.")
     }
-    let key = Data(
-      base64Encoded: text(Bundle.main.resourceURL!.appendingPathComponent("update-public-key.txt"))
-        .trimmingCharacters(in: .whitespacesAndNewlines))!
+    guard
+      let key = Data(
+        base64Encoded: text(
+          Bundle.main.resourceURL!.appendingPathComponent("update-public-key.txt")
+        ).trimmingCharacters(in: .whitespacesAndNewlines)), !key.isEmpty
+    else { throw UGError(message: "Ключ проверки обновлений не настроен.") }
     let u = try verify(data, key: key)
     let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     return u.version.compare(current, options: .numeric) == .orderedDescending ? u : nil

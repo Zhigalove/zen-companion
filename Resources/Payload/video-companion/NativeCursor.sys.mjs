@@ -21,7 +21,11 @@ function initialize(){
   const mouse=objc.declare('objc_msgSend',c.default_abi,point,c.voidptr_t,c.voidptr_t);
   const windowAt=objc.declare('objc_msgSend',c.default_abi,c.long,c.voidptr_t,c.voidptr_t,point,c.long);
   const boolean=objc.declare('objc_msgSend',c.default_abi,c.bool,c.voidptr_t,c.voidptr_t);
-  bridge={c,cg,cf,objc,create,locate,release,hide,show,button,object,boolean,integer,mouse,windowAt,windowClass:getClass('NSWindow'),eventClass:getClass('NSEvent'),mouseLocation:selector('mouseLocation'),windowAtPoint:selector('windowNumberAtPoint:belowWindowWithWindowNumber:'),keyWindow:selector('keyWindow'),windowNumber:selector('windowNumber'),app:getClass('NSApplication'),shared:selector('sharedApplication'),active:selector('isActive')};
+  const poolPush=objc.declare('objc_autoreleasePoolPush',c.default_abi,c.voidptr_t);
+  const poolPop=objc.declare('objc_autoreleasePoolPop',c.default_abi,c.void_t,c.voidptr_t);
+  const appClass=getClass('NSApplication'),sharedSel=selector('sharedApplication');
+  const sharedApp=object(appClass,sharedSel);
+  bridge={c,cg,cf,objc,create,locate,release,hide,show,button,object,boolean,integer,mouse,windowAt,poolPush,poolPop,windowClass:getClass('NSWindow'),eventClass:getClass('NSEvent'),mouseLocation:selector('mouseLocation'),windowAtPoint:selector('windowNumberAtPoint:belowWindowWithWindowNumber:'),keyWindow:selector('keyWindow'),windowNumber:selector('windowNumber'),app:appClass,shared:sharedSel,sharedApp,active:selector('isActive')};
  }catch(e){error=String(e);console.error('[Ultimate Glass Quartz]',e);}
 }
 export function pointerLocation(){
@@ -31,20 +35,26 @@ export function pointerLocation(){
 }
 export function applicationIsActive(){
  initialize();if(!bridge)return false;
- const app=bridge.object(bridge.app,bridge.shared);
- return !app.isNull()&&bridge.boolean(app,bridge.active);
+ const pool=bridge.poolPush();
+ try{
+  const app=bridge.sharedApp?.isNull()?bridge.object(bridge.app,bridge.shared):bridge.sharedApp;
+  return !app.isNull()&&bridge.boolean(app,bridge.active);
+ }finally{bridge.poolPop(pool);}
 }
 // AppKit hit-testing includes non-key panels and windows from other apps.
 // Use AppKit's own mouse coordinates (bottom-left origin), not Quartz's.
 export function pointerOverKeyWindow(){
  initialize();if(!bridge)return false;
+ const pool=bridge.poolPush();
  try{
-  const app=bridge.object(bridge.app,bridge.shared),key=bridge.object(app,bridge.keyWindow);
+  const app=bridge.sharedApp?.isNull()?bridge.object(bridge.app,bridge.shared):bridge.sharedApp;
+  const key=bridge.object(app,bridge.keyWindow);
   if(key.isNull())return false;
   const expected=Number(bridge.integer(key,bridge.windowNumber).toString());
   const actual=Number(bridge.windowAt(bridge.windowClass,bridge.windowAtPoint,bridge.mouse(bridge.eventClass,bridge.mouseLocation),0).toString());
   return expected>0&&actual===expected;
  }catch(e){error='window hit-test: '+String(e);return false;}
+ finally{bridge.poolPop(pool);}
 }
 export function primaryMouseDown(){initialize();return bridge?bridge.button(0,0):false;}
 function showOwned(){
@@ -64,4 +74,4 @@ export function nativeCursor(w,hidden){
  owner=w;hideCalls++;return true;
 }
 export function nativeCursorStatus(){initialize();return {backend:'Quartz',ready:!!bridge,error,hideCalls,showCalls,owned:!!owner};}
-Services.obs.addObserver(()=>{if(bridge)showOwned();},'quit-application-granted');
+Services.obs.addObserver(function quit(){Services.obs.removeObserver(quit,'quit-application-granted');if(bridge)showOwned();},'quit-application-granted');

@@ -20,17 +20,75 @@ TranslationsParent.prototype.getLangTags=async function(...args){
  if(this.languageState?.detectedLanguages===tags)this.languageState.detectedLanguages=corrected;
  return corrected;
 };
+function runAfterMenuHide(w,menu,action){
+ const run=()=>w.setTimeout(action,0);
+ if(['open','showing','hiding'].includes(menu.state)){
+  const hidden=e=>{if(e.target!==menu)return;menu.removeEventListener('popuphidden',hidden);run();};
+  menu.addEventListener('popuphidden',hidden);menu.hidePopup();
+ }else run();
+}
+function attachHardReloadItem(w,menu){
+ const d=w.document;
+ if(d.getElementById('ultimate-context-reload-skip-cache'))return()=>{};
+ const item=d.createXULElement('menuitem');
+ item.id='ultimate-context-reload-skip-cache';
+ item.setAttribute('label','Очистить кэш и перезагрузить');
+ item.hidden=true;
+ const anchor=d.getElementById('context-reload')?.nextSibling
+  ||d.getElementById('context-stop')
+  ||d.getElementById('context-sep-navigation')
+  ||menu.firstChild;
+ menu.insertBefore(item,anchor);
+ const update=event=>{
+  if(event.target!==menu)return;
+  const ctx=w.gContextMenu,browser=w.gBrowser?.selectedBrowser;
+  const spec=browser?.currentURI?.spec||'';
+  const enabled=Services.prefs.getBoolPref('mod.zenliquid.video-companion.enabled',true);
+  const isNavContext=!!ctx&&!ctx.isContentSelected&&!ctx.onLink&&!ctx.onImage&&!ctx.onCanvas&&
+   !ctx.onVideo&&!ctx.onAudio&&!ctx.onTextInput&&!w.browsingContext?.isDocumentPiP&&ctx.inTabBrowser!==false;
+  item.hidden=!enabled||!isNavContext||!/^(https?|file|view-source):/.test(spec);
+  item.disabled=item.hidden||!w.gBrowser;
+ };
+ const onCommand=()=>{
+  const browser=w.gBrowser?.selectedBrowser,tab=w.gBrowser?.selectedTab;
+  if(!browser)return;
+  runAfterMenuHide(w,menu,()=>{
+   if(w.closed||w.gBrowser?.selectedBrowser!==browser||w.gBrowser?.selectedTab!==tab)return;
+   try{
+    if(typeof w.BrowserCommands?.reloadSkipCache==='function'){
+     w.BrowserCommands.reloadSkipCache();
+    }else{
+     const nav=w.Ci?.nsIWebNavigation??globalThis.Ci?.nsIWebNavigation;
+     const flags=nav?nav.LOAD_FLAGS_BYPASS_PROXY|nav.LOAD_FLAGS_BYPASS_CACHE:0;
+     w.gBrowser.reloadWithFlags(flags);
+    }
+   }catch(e){console.error('[Ultimate Glass reload]',e);}
+  });
+ };
+ item.addEventListener('command',onCommand);
+ menu.addEventListener('popupshowing',update);
+ return()=>{menu.removeEventListener('popupshowing',update);item.removeEventListener('command',onCommand);item.remove();};
+}
+const ruLangNames=typeof Intl!=='undefined'&&Intl.DisplayNames?new Intl.DisplayNames(['ru'],{type:'language'}):null;
+function formatLangName(tag){
+ try{const n=ruLangNames?.of(tag);if(n)return n.toLocaleLowerCase('ru');}catch{}
+ return String(tag||'ru').toLocaleLowerCase('ru');
+}
 export function attachPageMenu(w){
  const d=w.document,menu=d.getElementById('contentAreaContextMenu');
- if(!menu||d.getElementById('ultimate-context-translate-page'))return;
+ if(!menu)return;
+ const detachReload=attachHardReloadItem(w,menu);
+ if(d.getElementById('ultimate-context-translate-page')){
+  w.addEventListener('unload',detachReload,{once:true});
+  return;
+ }
  const item=d.createXULElement('menuitem');
  item.id='ultimate-context-translate-page';item.hidden=true;
  const selection=d.getElementById('context-translate-selection');
  menu.insertBefore(item,selection?.nextSibling||d.getElementById('context-viewsource'));
  let pending=false,target='ru',revision=0;
  const label=()=>{
-  const name=new Intl.DisplayNames(['ru'],{type:'language'}).of(target);
-  item.setAttribute('label',`Перевести на ${name.toLocaleLowerCase('ru')}`);
+  item.setAttribute('label',`Перевести на ${formatLangName(target)}`);
  };
  const update=event=>{
   if(event.target!==menu)return;
@@ -72,12 +130,8 @@ export function attachPageMenu(w){
    }catch(e){console.error('[Ultimate Glass translate]',e);if(valid())w.FullPageTranslationsPanel.open(event);}
    finally{pending=false;}
   };
-  const open=()=>w.setTimeout(run,0);
-  if(['open','showing','hiding'].includes(menu.state)){
-   const hidden=e=>{if(e.target!==menu)return;menu.removeEventListener('popuphidden',hidden);open();};
-   menu.addEventListener('popuphidden',hidden);menu.hidePopup();
-  }else open();
+  runAfterMenuHide(w,menu,run);
  });
  menu.addEventListener('popupshowing',update);
- w.addEventListener('unload',()=>{revision++;menu.removeEventListener('popupshowing',update);item.remove();},{once:true});
+ w.addEventListener('unload',()=>{revision++;menu.removeEventListener('popupshowing',update);item.remove();detachReload();},{once:true});
 }

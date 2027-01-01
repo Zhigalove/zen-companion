@@ -17,17 +17,6 @@
 @media -moz-pref("mod.zenliquid.transparency", "80%") { :root { --lg-transparency: 80%; } }
 @media -moz-pref("mod.zenliquid.transparency", "90%") { :root { --lg-transparency: 90%; } }
 @media -moz-pref("mod.zenliquid.transparency", "100%") { :root { --lg-transparency: 100%; } }
-:root:has(#theme-Ultimate-Liquid-Glass[mod-zenliquid-transparency="0%"]) { --lg-transparency: 0%; }
-:root:has(#theme-Ultimate-Liquid-Glass[mod-zenliquid-transparency="10%"]) { --lg-transparency: 10%; }
-:root:has(#theme-Ultimate-Liquid-Glass[mod-zenliquid-transparency="20%"]) { --lg-transparency: 20%; }
-:root:has(#theme-Ultimate-Liquid-Glass[mod-zenliquid-transparency="30%"]) { --lg-transparency: 30%; }
-:root:has(#theme-Ultimate-Liquid-Glass[mod-zenliquid-transparency="40%"]) { --lg-transparency: 40%; }
-:root:has(#theme-Ultimate-Liquid-Glass[mod-zenliquid-transparency="50%"]) { --lg-transparency: 50%; }
-:root:has(#theme-Ultimate-Liquid-Glass[mod-zenliquid-transparency="60%"]) { --lg-transparency: 60%; }
-:root:has(#theme-Ultimate-Liquid-Glass[mod-zenliquid-transparency="70%"]) { --lg-transparency: 70%; }
-:root:has(#theme-Ultimate-Liquid-Glass[mod-zenliquid-transparency="80%"]) { --lg-transparency: 80%; }
-:root:has(#theme-Ultimate-Liquid-Glass[mod-zenliquid-transparency="90%"]) { --lg-transparency: 90%; }
-:root:has(#theme-Ultimate-Liquid-Glass[mod-zenliquid-transparency="100%"]) { --lg-transparency: 100%; }
 
 
 /* Appearance is chosen in Companion; system is the default. No webpage document is targeted. */
@@ -116,8 +105,8 @@ body {
   background-image: none !important;
 }
 
-/* Neutral window canvas replaces the previous desktop-vibrancy experiment. */
-:root:is([macOSNativeFullscreen], [sizemode="fullscreen"], [inDOMFullscreen]) body::after {
+/* Opaque window canvas: disable behind-window desktop vibrancy to keep WindowServer lean. */
+body::after {
   appearance: none !important;
   -moz-default-appearance: none !important;
   background: none !important;
@@ -193,12 +182,10 @@ zen-library .zen-browser-grain { display: none !important; }
   }
   :root:not([inDOMFullscreen]):not([popup-window]):not([zen-no-padding="true"]):is(:not([zen-compact-mode="true"]), :not([macOSNativeFullscreen]):not([sizemode="fullscreen"])) #tabbrowser-tabbox #tabbrowser-tabpanels .browserSidebarContainer:not(.zen-glance-overlay) {
     border-radius: max(0px, calc(var(--lg-window-radius) - var(--zen-element-separation))) !important;
-    /* Higher-order easing keeps curvature flatter near the straight edges. */
-    corner-shape: superellipse(1.6) !important;
-    /* Group fixed-position page layers before rounding. Otherwise each layer
-     * is antialiased separately and a black document canvas leaks at the edge.
-     * An opaque, static mask preserves geometry without blur or page styles. */
-    mask-image: linear-gradient(#000, #000) !important;
+    /* Keep native WebRender rounded clipping without mask-image or superellipse:
+     * a full-viewport mask forces an offscreen render target on every video frame
+     * and disables direct CoreAnimation hardware video overlays on macOS. */
+    mask-image: none !important;
     clip-path: none !important;
     box-shadow: none !important;
   }
@@ -211,17 +198,10 @@ zen-library .zen-browser-grain { display: none !important; }
   background-color: light-dark(#ffffff, #1c1b22) !important;
 }
 
-/* Keep the native macOS window material behind the empty state.
- * The old selected-empty-tab condition missed some empty-window transitions. */
-:root { background: var(--lg-canvas) !important; }
-:root:is([macOSNativeFullscreen], [sizemode="fullscreen"], [inDOMFullscreen]) body {
+/* Opaque neutral window canvas in all window modes; only floating surfaces
+ * (compact/fullscreen tab sidebar, open urlbar, menus, panels, toasts) stay translucent. */
+:root, body {
   background: var(--lg-canvas) !important;
-}
-/* Normal macOS windows retain native vibrancy at the frame and sidebar.
- * Fullscreen Spaces keep the neutral canvas; web pages keep their own backing. */
-:root:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]),
-:root:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]) body {
-  background: transparent !important;
 }
 :root[zen-has-empty-tab="true"] #zen-appcontent-wrapper {
   background: var(--lg-canvas) !important;
@@ -292,14 +272,14 @@ zen-library .zen-browser-grain { display: none !important; }
   border-radius: 0 !important;
   box-shadow: none !important;
 }
-/* Pinned navigation and the page frame share one window material.
- * Floating compact panels keep their own material above the web page. */
+/* Pinned navigation and the page frame share the opaque window canvas.
+ * Floating compact panels keep their own translucent glass material above the web page. */
 :root:not([zen-compact-mode="true"]):not([inDOMFullscreen]) #navigator-toolbox {
   background: transparent !important;
   backdrop-filter: none !important;
 }
 :root:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]):not([zen-compact-mode="true"]) body {
-  background: var(--lg-surface) !important;
+  background: var(--lg-canvas) !important;
 }
 /* A quiet tonal fill separates the address field without drawing a contour. */
 /* Keep the native translated-language label without its opaque badge. */
@@ -782,9 +762,13 @@ findbar .findbar-container {
 :root:is([zen-compact-mode="true"], [inDOMFullscreen]):not([customizing]) #navigator-toolbox .zen-toolbar-background {
   display: none !important;
 }
-/* Fullscreen video: disable heavy multi-pass backdrop filters on passive overlays
- * while keeping interactive chrome (tab sidebar including its hide transition,
- * and open search bar) identical without flashing. */
+/* Drop heavy backdrop-filter and shadow whenever floating sidebar is off-screen
+ * (both in DOM fullscreen and in hidden compact mode), keeping hover/open glass smooth. */
+:root[inDOMFullscreen] #navigator-toolbox:not(:hover):not(:focus-within):not([has-popup-menu]):not([movingtab]):not([zen-user-show]) #titlebar,
+:root[zen-compact-mode="true"]:not([customizing]):not([inDOMFullscreen]):not([zen-renaming-tab="true"]) #navigator-toolbox:not([animate="true"]):not([zen-has-hover]):not([zen-user-show]):not([has-popup-menu]):not([movingtab]):not([zen-compact-mode-active]):not(:hover):not(:focus-within) #titlebar {
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+}
 :root:is([inDOMFullscreen], [macOSNativeFullscreen]) :is(findbar, #statuspanel > #statuspanel-label) {
   backdrop-filter: none !important;
 }
@@ -792,19 +776,17 @@ findbar .findbar-container {
 
 /* PiP is a browser-owned chrome document, not part of the website. */
 @-moz-document url("chrome://global/content/pictureinpicture/player.xhtml") {
-/* Match navigation's readable translucent material without covering the video. */
+/* Match navigation's readable translucent material without GPU backdrop readback over video. */
 :root {
   color-scheme: light dark;
   --lg-fill: color-mix(in srgb, var(--lg-tint) max(4%, calc(100% - var(--lg-transparency) * 1.285714)), transparent);
-  --lg-filter: blur(9px) saturate(130%) contrast(.6) brightness(calc(226.6667% - var(--lg-transparency) * .666667));
-}
-@media ((-moz-pref("mod.zenliquid.appearance", "dark")) or ((-moz-system-dark-theme) and (not -moz-pref("mod.zenliquid.appearance", "light")))) {
-  :root { --lg-filter: blur(9px) saturate(130%) contrast(.75) brightness(calc(23.3333% + var(--lg-transparency) * .666667)); }
+  --lg-pip-fill: color-mix(in srgb, var(--lg-tint) max(74%, calc(100% - var(--lg-transparency) * .35)), transparent);
+  --lg-filter: none;
 }
 #controls .panel .box {
-  background: var(--lg-surface) !important;
+  background: var(--lg-pip-fill) !important;
   color: var(--lg-text) !important;
-  backdrop-filter: var(--lg-filter) !important;
+  backdrop-filter: none !important;
   border: 0 !important;
   border-radius: 16px !important;
   box-shadow: var(--lg-shadow) !important;
@@ -812,10 +794,10 @@ findbar .findbar-container {
 /* Keep native SVG backgrounds and their positioning. A background shorthand
  * here erases the close/minimize/return icons along with their native fill. */
 #controls > .control-button {
-  background-color: var(--lg-fill) !important;
+  background-color: var(--lg-pip-fill) !important;
   color: var(--lg-text) !important;
   fill: currentColor !important;
-  backdrop-filter: var(--lg-filter) !important;
+  backdrop-filter: none !important;
   border: 0 !important;
   box-shadow: var(--lg-shadow) !important;
 }

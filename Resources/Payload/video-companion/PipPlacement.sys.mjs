@@ -31,10 +31,14 @@ export function attachPip(w){
  attached.add(w);
  attachPipDoubleClick(w);
  ensurePlayerCanClose(w);
- let last='',dirty=true,frame=0;
+ let last='',dirty=true,frame=0,timer=0,idleTicks=0;
  const enabled=()=>!w.closed&&!w.fullScreen&&Services.prefs.getBoolPref('mod.zenliquid.video-companion.enabled',true);
  const reduced=()=>w.matchMedia('(prefers-reduced-motion: reduce)').matches;
  const stop=()=>{if(frame)w.cancelAnimationFrame(frame);frame=0;};
+ const stopTimer=()=>{if(timer){w.clearInterval(timer);timer=0;}};
+ function ensureTimer(){
+  if(!timer&&!w.closed)timer=w.setInterval(tick,160);
+ }
  function animate(){
   stop();if(!enabled())return;
   const r=rect(w),target=destination(w,r);
@@ -43,7 +47,7 @@ export function attachPip(w){
   const start=w.performance.now(),duration=260;
   const step=now=>{
    frame=0;if(!enabled())return;
-   if(primaryMouseDown()){dirty=true;return;}
+   if(primaryMouseDown()){dirty=true;ensureTimer();return;}
    const progress=(now-start)/duration;
    w.moveTo(Math.round(glidePosition(r.x,target.x,progress)),Math.round(glidePosition(r.y,target.y,progress)));last=key(rect(w));
    if(progress>=1){w.moveTo(target.x,target.y);last=key(rect(w));return;}
@@ -53,24 +57,34 @@ export function attachPip(w){
   frame=w.requestAnimationFrame(step);
  }
  const tick=()=>{
-  if(w.closed){stop();w.clearInterval(timer);return;}
-  if(!enabled()||frame)return;
-  const current=key(rect(w));if(current!==last){last=current;dirty=true;}
-  if(!dirty)return;
-  if(primaryMouseDown()){dirty=true;return;}
-  dirty=false;animate();
+  if(w.closed){stop();stopTimer();return;}
+  if(!enabled()){stopTimer();return;}
+  if(frame)return;
+  const current=key(rect(w));
+  if(current!==last){last=current;dirty=true;idleTicks=0;}
+  if(!dirty){
+   if(++idleTicks>=4)stopTimer();
+   return;
+  }
+  if(primaryMouseDown()){idleTicks=0;return;}
+  dirty=false;idleTicks=0;animate();
+  if(!frame)stopTimer();
  };
- const down=e=>{if(e.button===0&&enabled()){stop();dirty=true;}};
+ const markDirty=()=>{if(enabled()){stop();dirty=true;idleTicks=0;ensureTimer();}};
+ const down=e=>{if(e.button===0)markDirty();};
  w.addEventListener('mousedown',down,true);
- const timer=w.setInterval(tick,200);
- w.addEventListener('unload',()=>{stop();w.clearInterval(timer);w.removeEventListener('mousedown',down,true);},{once:true});
+ w.addEventListener('resize',markDirty);
+ w.addEventListener('unload',()=>{stop();stopTimer();w.removeEventListener('mousedown',down,true);w.removeEventListener('resize',markDirty);},{once:true});
+ ensureTimer();
  tick();
 }
 export function startPipPlacement(){
  if(started)return;started=true;
- Services.obs.addObserver(w=>{
+ const onOpen=w=>{
   if(w.document.documentElement?.getAttribute('windowtype')==='Toolkit:PictureInPicture')attachPip(w);
   else w.addEventListener('load',()=>attachPip(w),{once:true});
- },'domwindowopened');
+ };
+ Services.obs.addObserver(onOpen,'domwindowopened');
+ Services.obs.addObserver(function quit(){Services.obs.removeObserver(quit,'quit-application-granted');try{Services.obs.removeObserver(onOpen,'domwindowopened');}catch{}},'quit-application-granted');
  for(const w of Services.wm.getEnumerator('Toolkit:PictureInPicture'))attachPip(w);
 }

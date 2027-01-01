@@ -13,6 +13,9 @@ import SwiftUI
   @Published var updateNote: String?
   @Published var isInstalled = false
   private var pending: Task<Void, Never>?
+  var packageVersion: String {
+    (try? backend.compatibility.packageVersion) ?? ""
+  }
   init() {
     backend = try! Backend()
     settings = backend.preferences()
@@ -41,11 +44,16 @@ import SwiftUI
     busy = true
     error = nil
     Task {
+      let zenWasRunning = backend.isZenRunning
       do {
-        try backend.install()
+        let changed = try backend.install()
         try backend.installGuard()
         settings = backend.preferences()
         refresh()
+        if zenWasRunning && (report.restartRequired || changed) {
+          await performRestartZen()
+          refresh()
+        }
       } catch {
         if (error as NSError).code == NSFileWriteNoPermissionError {
           needsAppManagement = true
@@ -87,28 +95,32 @@ import SwiftUI
       }
     }
   }
+  private func performRestartZen() async {
+    let running = NSWorkspace.shared.runningApplications.filter {
+      $0.bundleIdentifier == "app.zen-browser.zen"
+        && $0.bundleURL?.resolvingSymlinksInPath().path
+          == backend.zen.resolvingSymlinksInPath().path
+    }
+    guard !running.isEmpty else { return }
+    for app in running { _ = app.terminate() }
+    let deadline = Date().addingTimeInterval(15)
+    while Date() < deadline && backend.isZenRunning {
+      try? await Task.sleep(for: .milliseconds(250))
+    }
+    if backend.isZenRunning {
+      self.error = "Не удалось автоматически закрыть Zen. Закройте его через ⌘Q и откройте снова."
+    } else {
+      do {
+        _ = try await NSWorkspace.shared.openApplication(
+          at: backend.zen, configuration: NSWorkspace.OpenConfiguration())
+      } catch { self.error = error.localizedDescription }
+    }
+  }
   func restartZen() {
     busy = true
     error = nil
     Task {
-      let running = NSWorkspace.shared.runningApplications.filter {
-        $0.bundleIdentifier == "app.zen-browser.zen"
-          && $0.bundleURL?.resolvingSymlinksInPath().path
-            == backend.zen.resolvingSymlinksInPath().path
-      }
-      for app in running { _ = app.terminate() }
-      let deadline = Date().addingTimeInterval(15)
-      while Date() < deadline && backend.isZenRunning {
-        try? await Task.sleep(for: .milliseconds(250))
-      }
-      if backend.isZenRunning {
-        self.error = "Не удалось автоматически закрыть Zen. Закройте его через ⌘Q и откройте снова."
-      } else {
-        do {
-          _ = try await NSWorkspace.shared.openApplication(
-            at: backend.zen, configuration: NSWorkspace.OpenConfiguration())
-        } catch { self.error = error.localizedDescription }
-      }
+      await performRestartZen()
       refresh()
       busy = false
     }
@@ -238,7 +250,10 @@ struct MainView: View {
         VStack(alignment: .leading, spacing: 5) {
           Text(model.report.message).font(.callout)
           if let version = model.report.version {
-            Text("Zen \(version) · пакет 2.3.54").font(.caption).foregroundStyle(.secondary)
+            Text(
+              model.packageVersion.isEmpty
+                ? "Zen \(version)" : "Zen \(version) · пакет \(model.packageVersion)"
+            ).font(.caption).foregroundStyle(.secondary)
           }
         }
         Spacer()

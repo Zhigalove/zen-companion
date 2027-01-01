@@ -8,16 +8,36 @@ func argument(_ flag: String) -> String? {
 }
 if args.contains(
   where: [
-    "--verify-update", "--guard", "--status", "--install", "--set", "--auto-apply", "--restore",
-    "--uninstall",
+    "--verify-update", "--hardware", "--guard", "--status", "--install", "--set", "--auto-apply",
+    "--restore", "--uninstall",
   ].contains)
 {
   do {
+    if args.contains("--hardware") {
+      let hw = HardwareProfile.current()
+      let payload: [String: Any] = [
+        "cpuBrand": hw.cpuBrand,
+        "memoryGB": hw.memoryGB,
+        "cores": hw.cores,
+        "hwAV1": hw.hwAV1,
+        "hwHEVC": hw.hwHEVC,
+        "hwVP9": hw.hwVP9,
+        "tier": hw.tier,
+        "summary": hw.summary,
+        "preferences": hw.preferences(),
+      ]
+      let json = try JSONSerialization.data(
+        withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+      print(String(decoding: json, as: UTF8.self))
+      exit(0)
+    }
     if let path = argument("--verify-update") {
-      let key = Data(
-        base64Encoded: text(
-          Bundle.main.resourceURL!.appendingPathComponent("update-public-key.txt")
-        ).trimmingCharacters(in: .whitespacesAndNewlines))!
+      guard
+        let key = Data(
+          base64Encoded: text(
+            Bundle.main.resourceURL!.appendingPathComponent("update-public-key.txt")
+          ).trimmingCharacters(in: .whitespacesAndNewlines)), !key.isEmpty
+      else { throw UGError(message: "Ключ проверки обновлений не настроен.") }
       let update = try Updates.verify(Data(contentsOf: URL(fileURLWithPath: path)), key: key)
       print(String(decoding: try JSONEncoder().encode(update), as: UTF8.self))
       exit(0)

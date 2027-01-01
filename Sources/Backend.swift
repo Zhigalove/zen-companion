@@ -1,5 +1,8 @@
 import AppKit
+import CoreMedia
+import CryptoKit
 import Foundation
+import VideoToolbox
 
 let modID = "e09b652e-7abc-47aa-94e0-91d5a35f625c"
 let fm = FileManager.default
@@ -26,6 +29,7 @@ struct Preferences: Codable {
   var appearance: String? = nil
   var autoApply: Bool? = nil
   var revision = UUID().uuidString
+  var payloadHash: String? = nil
   var testedZen: [TestedZen] = []
   var autoApplyEnabled: Bool { autoApply ?? true }
 }
@@ -33,7 +37,110 @@ struct ManagerConfig: Codable {
   var profile: String
   var app: String
 }
-struct Report: Codable {
+struct HardwareProfile: Codable, Equatable {
+  var cpuBrand: String
+  var memoryGB: Int
+  var cores: Int
+  var hwAV1: Bool
+  var hwHEVC: Bool
+  var hwVP9: Bool
+  var tier: String
+
+  static func detectCPUBrand() -> String {
+    var size = 0
+    guard sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 0 else {
+      return "Apple Silicon"
+    }
+    var buf = [CChar](repeating: 0, count: size)
+    guard sysctlbyname("machdep.cpu.brand_string", &buf, &size, nil, 0) == 0 else {
+      return "Apple Silicon"
+    }
+    return String(cString: buf).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  static func forMachine(
+    cpuBrand: String, memoryGB: Int, cores: Int, hwAV1: Bool, hwHEVC: Bool, hwVP9: Bool
+  ) -> HardwareProfile {
+    let tier: String
+    if memoryGB <= 12 {
+      tier = "compact"
+    } else if memoryGB <= 24 {
+      tier = "balanced"
+    } else {
+      tier = "large"
+    }
+    return HardwareProfile(
+      cpuBrand: cpuBrand, memoryGB: memoryGB, cores: cores,
+      hwAV1: hwAV1, hwHEVC: hwHEVC, hwVP9: hwVP9, tier: tier)
+  }
+
+  static func current() -> HardwareProfile {
+    let gb = max(1, Int((Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0).rounded()))
+    let cores = max(1, ProcessInfo.processInfo.activeProcessorCount)
+    return forMachine(
+      cpuBrand: detectCPUBrand(),
+      memoryGB: gb,
+      cores: cores,
+      hwAV1: VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1),
+      hwHEVC: VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC),
+      hwVP9: VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9)
+    )
+  }
+
+  static let managedKeys: [String] = [
+    "gfx.core-animation.specialize-video",
+    "media.hardware-video-decoding.enabled",
+    "media.av1.enabled",
+    "media.hevc.enabled",
+    "dom.ipc.processCount.webIsolated",
+    "browser.sessionhistory.max_total_viewers",
+    "browser.tabs.min_inactive_duration_before_unload",
+    "image.mem.surfacecache.max_size_kb",
+    "mod.zenliquid.tab-unload-minutes",
+    "javascript.options.mem.gc_balanced_heap_limits",
+    "javascript.options.mem.gc_max_parallel_marking_threads",
+  ]
+
+  var summary: String {
+    "\(cpuBrand) · \(memoryGB) GB RAM · \(cores) cores · HW AV1: \(hwAV1 ? "on" : "off") · HW HEVC: \(hwHEVC ? "on" : "off") · tier: \(tier)"
+  }
+
+  func preferences() -> [String: Any] {
+    var prefs: [String: Any] = [
+      "gfx.core-animation.specialize-video": true,
+      "media.hardware-video-decoding.enabled": true,
+      "media.av1.enabled": hwAV1,
+      "media.hevc.enabled": hwHEVC,
+      "javascript.options.mem.gc_max_parallel_marking_threads": cores >= 10 ? 4 : 2,
+    ]
+    switch tier {
+    case "compact":
+      prefs["dom.ipc.processCount.webIsolated"] = 2
+      prefs["browser.sessionhistory.max_total_viewers"] = 1
+      prefs["browser.tabs.min_inactive_duration_before_unload"] = 180_000
+      prefs["image.mem.surfacecache.max_size_kb"] = 262_144
+      prefs["mod.zenliquid.tab-unload-minutes"] = 30
+      prefs["javascript.options.mem.gc_balanced_heap_limits"] = true
+    case "large":
+      prefs["dom.ipc.processCount.webIsolated"] = 4
+      prefs["browser.sessionhistory.max_total_viewers"] = 4
+      prefs["browser.tabs.min_inactive_duration_before_unload"] = 600_000
+      prefs["image.mem.surfacecache.max_size_kb"] = 1_048_576
+      prefs["mod.zenliquid.tab-unload-minutes"] = 90
+      prefs["javascript.options.mem.gc_balanced_heap_limits"] = false
+    default: // balanced (13–24 GB)
+      prefs["dom.ipc.processCount.webIsolated"] = 2
+      prefs["browser.sessionhistory.max_total_viewers"] = 2
+      prefs["browser.tabs.min_inactive_duration_before_unload"] = 300_000
+      prefs["image.mem.surfacecache.max_size_kb"] = 524_288
+      prefs["mod.zenliquid.tab-unload-minutes"] = 45
+      prefs["javascript.options.mem.gc_balanced_heap_limits"] = true
+    }
+    return prefs
+  }
+}
+
+struct Report: Codable, Equatable {
   var status: String
   var message: String
   var version: String?
@@ -151,14 +258,18 @@ final class Backend {
     }
     return s
   }
-  func savePreferences(_ value: Preferences, applyingCurrentBuild: Bool = false) throws {
+  func savePreferences(
+    _ value: Preferences, applyingCurrentBuild: Bool = false, payloadHash: String? = nil
+  ) throws {
     try validateProfile()
     var s = value
     s.transparency = Int((Double(s.transparency) / 10).rounded()) * 10
     s.appearance = ["light", "dark", "system"].contains(s.appearance ?? "") ? s.appearance : "system"
     s.autoApply = value.autoApply ?? true
     s.revision = UUID().uuidString
-    s.testedZen = preferences().testedZen
+    let existing = preferences()
+    s.payloadHash = payloadHash ?? existing.payloadHash
+    s.testedZen = existing.testedZen
     for z in try compatibility.testedZen where !s.testedZen.contains(where: { $0.version == z.version && $0.buildID == z.buildID }) { s.testedZen.append(z) }
     if applyingCurrentBuild {
       let d = try metadata()
@@ -196,8 +307,11 @@ final class Backend {
       (try? JSONSerialization.jsonObject(
         with: Data(contentsOf: URL(fileURLWithPath: settingsURL.path + ".applied.json"))))
       as? [String: Any]
+    let ackBootHash = ack?["bootPayloadHash"] as? String
+    let payloadMatches = (s.payloadHash == nil) || (ackBootHash == s.payloadHash)
     if ack?["revision"] as? String == s.revision,
-      ack?["bridgeVersion"] as? String == (try compatibility.appVersion)
+      ack?["bridgeVersion"] as? String == (try compatibility.appVersion),
+      payloadMatches
     {
       return Report(
         status: "applied",
@@ -205,6 +319,7 @@ final class Backend {
         version: c.version)
     }
     if ack?["bridgeVersion"] as? String == (try compatibility.appVersion),
+      payloadMatches,
       let modified = try? settingsURL.resourceValues(forKeys: [.contentModificationDateKey])
         .contentModificationDate,
       Date().timeIntervalSince(modified) < 3
@@ -212,7 +327,7 @@ final class Backend {
       return Report(status: "applying", message: "Применяем настройки…", version: c.version)
     }
     return Report(
-      status: "restart", message: "Полностью закройте Zen через ⌘Q и откройте снова",
+      status: "restart", message: "Для применения изменений нужен перезапуск Zen",
       version: c.version, restartRequired: true)
   }
   func copy(_ src: URL, _ dst: URL) throws {
@@ -320,11 +435,97 @@ final class Backend {
       to: profile.appendingPathComponent("chrome/zen-themes.css"), atomically: true, encoding: .utf8
     )
   }
-  func install() throws {
+  func nativePreferences(hardware: HardwareProfile = HardwareProfile.current()) throws -> [String: Any] {
+    var material =
+      (try JSONSerialization.jsonObject(
+        with: Data(contentsOf: resources.appendingPathComponent("native-preferences.json"))))
+      as! [String: Any]
+    for (k, v) in hardware.preferences() {
+      material[k] = v
+    }
+    return material
+  }
+  func managedUserJSBlock(hardware: HardwareProfile = HardwareProfile.current()) throws -> String {
+    let material = try nativePreferences(hardware: hardware)
+    var block = "// BEGIN Ultimate Glass native macOS material\n"
+    block += "// Hardware profile: \(hardware.summary)\n"
+    for k in material.keys.sorted() {
+      let d = try JSONSerialization.data(withJSONObject: [material[k]!], options: [])
+      let v = String(decoding: d, as: UTF8.self).dropFirst().dropLast()
+      block += "user_pref(\"\(k)\", \(v));\n"
+    }
+    block += "// END Ultimate Glass native macOS material\n"
+    return block
+  }
+  func currentPayloadHash() throws -> String {
+    var hasher = SHA256()
+    for name in [
+      "chrome.css", "content.css", "preferences.json", "readme.md", "LICENSE-Transparent-Zen.txt",
+    ] {
+      hasher.update(data: Data((name + "\0").utf8))
+      hasher.update(data: try Data(contentsOf: payload.appendingPathComponent(name)))
+    }
+    let vcDir = payload.appendingPathComponent("video-companion")
+    for name in try fm.contentsOfDirectory(atPath: vcDir.path).sorted() {
+      hasher.update(data: Data(("video-companion/" + name + "\0").utf8))
+      hasher.update(data: try Data(contentsOf: vcDir.appendingPathComponent(name)))
+    }
+    hasher.update(data: Data("user.js\0".utf8))
+    hasher.update(data: Data(try managedUserJSBlock().utf8))
+    return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+  }
+  private func writeStatusIfChanged(_ status: Report) throws {
+    let url = base.appendingPathComponent("manager-status.json")
+    if let existing = try? readJSON(Report.self, url), existing == status { return }
+    try writeJSON(status, url)
+  }
+  private func payloadChangesPending() -> Bool {
+    let dest = profile.appendingPathComponent("chrome/zen-themes/" + modID)
+    for n in [
+      "chrome.css", "content.css", "preferences.json", "readme.md", "LICENSE-Transparent-Zen.txt",
+    ] {
+      if (try? Data(contentsOf: payload.appendingPathComponent(n)))
+        != (try? Data(contentsOf: dest.appendingPathComponent(n)))
+      {
+        return true
+      }
+    }
+    let srcDir = payload.appendingPathComponent("video-companion")
+    let dstDir = profile.appendingPathComponent("chrome/ultimate-glass-video")
+    let srcFiles = ((try? fm.contentsOfDirectory(atPath: srcDir.path)) ?? []).sorted()
+    let dstFiles = ((try? fm.contentsOfDirectory(atPath: dstDir.path)) ?? []).sorted()
+    if srcFiles != dstFiles { return true }
+    for name in srcFiles {
+      if (try? Data(contentsOf: srcDir.appendingPathComponent(name)))
+        != (try? Data(contentsOf: dstDir.appendingPathComponent(name)))
+      {
+        return true
+      }
+    }
+    if let block = try? managedUserJSBlock(),
+      !text(profile.appendingPathComponent("user.js")).contains(block)
+    {
+      return true
+    }
+    for (target, source) in [
+      ("ultimate-video.cfg", "ultimate-video.cfg"),
+      ("defaults/pref/ultimate-video.js", "ultimate-video-prefs.js"),
+    ] {
+      if (try? Data(contentsOf: srcDir.appendingPathComponent(source)))
+        != (try? Data(contentsOf: zen.appendingPathComponent("Contents/Resources/" + target)))
+      {
+        return true
+      }
+    }
+    return false
+  }
+  @discardableResult
+  func install() throws -> Bool {
     let c = try check()
     guard c.status != "blocked" else { throw UGError(message: c.message) }
     try checkLoaderOwnership()
     try checkAPIs()
+    let changed = payloadChangesPending()
     let b = try backup()
     let s = preferences()
     do {
@@ -358,27 +559,29 @@ final class Backend {
       if !user.contains("toolkit.legacyUserProfileCustomizations.stylesheets") {
         user += "\nuser_pref(\"toolkit.legacyUserProfileCustomizations.stylesheets\", true);\n"
       }
-      let material =
-        (try JSONSerialization.jsonObject(
-          with: Data(contentsOf: resources.appendingPathComponent("native-preferences.json"))))
-        as! [String: Any]
-      if !user.contains("BEGIN Ultimate Glass native") {
-        user += "\n// BEGIN Ultimate Glass native macOS material\n"
-        for k in material.keys.sorted() {
-          let d = try JSONSerialization.data(withJSONObject: [material[k]!], options: [])
-          let v = String(decoding: d, as: UTF8.self).dropFirst().dropLast()
-          user += "user_pref(\"\(k)\", \(v));\n"
-        }
-        user += "// END Ultimate Glass native macOS material\n"
+      let block = try managedUserJSBlock()
+      let blockPattern = try NSRegularExpression(
+        pattern:
+          "(?s)// BEGIN Ultimate Glass native macOS material.*?// END Ultimate Glass native macOS material\\n?"
+      )
+      let range = NSRange(user.startIndex..., in: user)
+      if blockPattern.firstMatch(in: user, range: range) != nil {
+        user = blockPattern.stringByReplacingMatches(
+          in: user, range: range,
+          withTemplate: NSRegularExpression.escapedTemplate(for: block))
+      } else {
+        if !user.isEmpty && !user.hasSuffix("\n") { user += "\n" }
+        user += "\n" + block
       }
       try user.write(to: uj, atomically: true, encoding: .utf8)
-      try savePreferences(s, applyingCurrentBuild: true)
+      try savePreferences(s, applyingCurrentBuild: true, payloadHash: try currentPayloadHash())
       try? fm.removeItem(at: base.appendingPathComponent("manager-status.json"))
       try rebuildThemes()
       try repairLoader()
       try saveInstalledPayload()
       try writeJSON(["path": b.path], base.appendingPathComponent("last-backup.json"))
       pruneBackups()
+      return changed
     } catch {
       try? restoreBackup(b)
       throw error
@@ -458,7 +661,7 @@ final class Backend {
       "Library/LaunchAgents/local.zen-companion.manager.plist")
     let data: [String: Any] = [
       "Label": "local.zen-companion.manager", "ProgramArguments": [binary, "--guard"],
-      "RunAtLoad": true, "StartInterval": 30, "ProcessType": "Background", "LowPriorityIO": true,
+      "RunAtLoad": true, "StartInterval": 3600, "ProcessType": "Background", "LowPriorityIO": true,
       "WatchPaths": [
         zen.appendingPathComponent("Contents/Info.plist").path,
         zen.appendingPathComponent("Contents/Resources/application.ini").path,
@@ -487,18 +690,18 @@ final class Backend {
           ? "macOS не разрешила восстановить загрузчик. Разрешите Zen Companion управление приложениями."
           : error.localizedDescription,
         version: (try? metadata())?["CFBundleShortVersionString"] as? String)
-      try writeJSON(r, base.appendingPathComponent("manager-status.json"))
+      try writeStatusIfChanged(r)
       return r
     }
   }
   func checkedGuard() throws -> Report {
     let c = try check()
     if c.status == "blocked" {
-      try writeJSON(c, base.appendingPathComponent("manager-status.json"))
+      try writeStatusIfChanged(c)
       return c
     }
     if c.status == "update-ready", !preferences().autoApplyEnabled {
-      try writeJSON(c, base.appendingPathComponent("manager-status.json"))
+      try writeStatusIfChanged(c)
       return c
     }
     if !fm.fileExists(
@@ -524,9 +727,8 @@ final class Backend {
         try savePreferences(preferences(), applyingCurrentBuild: true)
         pruneBackups()
       }
-      try writeJSON(
-        Report(status: "healthy", message: "Проверка пройдена", version: c.version),
-        base.appendingPathComponent("manager-status.json"))
+      try writeStatusIfChanged(
+        Report(status: "healthy", message: "Проверка пройдена", version: c.version))
       return try report()
     }
     let watched = [
@@ -567,7 +769,7 @@ final class Backend {
         : "Загрузчик восстановлен. Перезапустите Zen",
       version: c.version,
       restartRequired: true)
-    try writeJSON(r, base.appendingPathComponent("manager-status.json"))
+    try writeStatusIfChanged(r)
     return r
   }
 }
@@ -603,10 +805,10 @@ extension Backend {
     let t = text(uj)
     try re.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: "")
       .write(to: uj, atomically: true, encoding: .utf8)
-    let native =
-      (try JSONSerialization.jsonObject(
-        with: Data(contentsOf: resources.appendingPathComponent("native-preferences.json"))))
-      as! [String: Any]
+    var native = try nativePreferences()
+    for key in HardwareProfile.managedKeys {
+      native[key] = true
+    }
     let prefs = profile.appendingPathComponent("prefs.js")
     var ps = text(prefs)
     for line in ps.components(separatedBy: .newlines) {
