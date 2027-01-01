@@ -21,11 +21,13 @@ jobs:
           node Tests/alloha_test.mjs
           node Tests/cursor_test.mjs
           node Tests/pip_double_click_test.mjs
+          node Tests/browser_menu_test.mjs
+          node Tests/performance_test.mjs
       - name: Isolated installer tests
         run: python3 Tests/backend_test.py
       - name: Update signature tests
         run: |
-          xcrun swiftc -swift-version 5 Sources/Backend.swift Sources/Updates.swift Tests/TrustTests.swift -o build/trust-tests -framework AppKit -framework CryptoKit
+          xcrun swiftc -swift-version 5 Sources/Backend.swift Sources/Updates.swift Tests/TrustTests.swift -o build/trust-tests -framework AppKit -framework CryptoKit -framework VideoToolbox -framework CoreMedia
           build/trust-tests
       - name: Build Apple Silicon distribution
         run: ./build.sh
