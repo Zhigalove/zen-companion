@@ -1,5 +1,5 @@
 @media not -moz-pref("mod.zenliquid.app-disabled") {
-/* Ultimate Liquid Glass 2.3.57. Browser chrome only; no website styles.
+/* Ultimate Liquid Glass 2.4.0. Browser chrome only; no website styles.
  * CSS interpretation of Apple's material hierarchy, not native AppKit Liquid Glass.
  */
 @-moz-document url-prefix("chrome://browser/content/browser"), url("chrome://global/content/pictureinpicture/player.xhtml") {
@@ -354,14 +354,17 @@ zen-library .zen-browser-grain { display: none !important; }
     color: light-dark(#162b46, #f2f6fc) !important;
   }
 }
-/* Browser-owned text inputs need their own readable pair, unlike navigation.
- * Extension documents and website inputs live in separate documents. */
+/* Browser-owned text inputs inside native glass panels use a subtle tonal fill
+ * matching the address field, while folder search stays completely transparent. */
 #searchbar:focus-within .searchbar-textbox,
 panel input:is([type="text"], [type="search"], [type="password"], [type="url"], [type="email"], :not([type])),
 panel textarea {
-  background: light-dark(rgba(243,246,252,.96), rgba(35,39,47,.96)) !important;
+  background: light-dark(#1720300a, #ffffff12) !important;
   color: light-dark(#19212c, #f3f5f9) !important;
   caret-color: currentColor !important;
+}
+#zen-folder-tabs-popup #zen-folder-tabs-list-search {
+  background: transparent !important;
 }
 panel input::placeholder, panel textarea::placeholder {
   color: light-dark(#4b5665, #c3cad5) !important;
@@ -860,6 +863,7 @@ findbar .findbar-container {
   outline: none !important;
   border-radius: 18px !important;
   box-shadow: inset 0 0 0 1px var(--lg-edge), var(--lg-shadow) !important;
+  transition: visibility 0s, backdrop-filter 0s, box-shadow 0s !important;
 }
 :root:is([zen-compact-mode="true"], [inDOMFullscreen]):not([customizing]) #navigator-toolbox .zen-toolbar-background {
   display: none !important;
@@ -880,6 +884,7 @@ findbar .findbar-container {
   outline: none !important;
   border-radius: 18px !important;
   box-shadow: inset 0 0 0 1px var(--lg-edge), var(--lg-shadow) !important;
+  transition: visibility 0s, backdrop-filter 0s, box-shadow 0s !important;
   pointer-events: none !important;
   z-index: -1 !important;
 }
@@ -904,17 +909,21 @@ findbar .findbar-container {
   position: relative !important;
   margin: 0 !important;
 }
-/* Drop heavy backdrop-filter and shadow whenever floating sidebar is off-screen
- * (both in DOM fullscreen and in hidden compact mode), keeping hover/open glass smooth. */
+/* Drop heavy backdrop-filter and shadow only after the slide-out transition ends
+ * (0.25s in compact mode), preventing a glass flash while still costing 0% GPU off-screen. */
 :root[inDOMFullscreen] #navigator-toolbox:not(:hover):not(:focus-within):not([has-popup-menu]):not([movingtab]):not([zen-user-show]) #titlebar,
 :root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox:not(:hover):not(:focus-within):not([has-popup-menu]):not([movingtab]):not([zen-user-show])::before,
 :root[zen-compact-mode="true"]:not([customizing]):not([inDOMFullscreen]):not([zen-renaming-tab="true"]) #navigator-toolbox:not([animate="true"]):not([zen-has-hover]):not([zen-user-show]):not([has-popup-menu]):not([movingtab]):not([zen-compact-mode-active]):not(:hover):not(:focus-within) #titlebar {
   backdrop-filter: none !important;
   box-shadow: none !important;
+  transition: visibility 0.01s step-end .25s, backdrop-filter 0.01s step-end .25s allow-discrete, box-shadow 0.01s step-end .25s allow-discrete !important;
 }
-:root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox:not(:hover):not(:focus-within):not([has-popup-menu]):not([movingtab]):not([zen-user-show])::before,
+:root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox:not(:hover):not(:focus-within):not([has-popup-menu]):not([movingtab]):not([zen-user-show])::before {
+  visibility: hidden !important;
+}
 :root:not([zen-compact-mode="true"])[inDOMFullscreen]:not([customizing]) #navigator-toolbox:not(:hover):not(:focus-within):not([has-popup-menu]):not([movingtab]):not([zen-user-show]) > :is(#zen-sidebar-top-buttons, #nav-bar) {
   visibility: hidden !important;
+  transition: visibility 0.01s step-end .18s !important;
 }
 :root:is([inDOMFullscreen], [macOSNativeFullscreen]) :is(findbar, #statuspanel > #statuspanel-label) {
   backdrop-filter: none !important;

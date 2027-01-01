@@ -12,6 +12,9 @@ assert.ok(!pipSection.includes('backdrop-filter: var(--lg-filter)'), 'PiP contro
 assert.ok(pipSection.includes('backdrop-filter: none !important;'), 'PiP controls must explicitly disable backdrop-filter');
 assert.ok(css.includes(':root[inDOMFullscreen] #navigator-toolbox:not(:hover)'), 'Hidden fullscreen sidebar must drop backdrop-filter');
 assert.ok(css.includes(':root[zen-compact-mode="true"]:not([customizing]):not([inDOMFullscreen]):not([zen-renaming-tab="true"]) #navigator-toolbox:not([animate="true"])'), 'Hidden compact sidebar must drop backdrop-filter');
+assert.ok(css.includes('backdrop-filter 0.01s step-end .25s allow-discrete'), 'Hidden floating sidebar must delay backdrop-filter drop until slide-out completes');
+assert.ok(!css.includes('rgba(35,39,47,.96)'), 'Panel text inputs must not paint opaque dark slabs over native macOS popovers');
+assert.ok(css.includes('#zen-folder-tabs-popup #zen-folder-tabs-list-search {\n  background: transparent !important;'), 'Folder preview search input must remain transparent');
 assert.ok(css.includes(':root:not([macOSNativeFullscreen]):not([sizemode="fullscreen"]):not([inDOMFullscreen]) zen-library {\n  background: color-mix(in srgb, var(--lg-canvas) calc(100% - var(--lg-transparency)), transparent) !important;\n  backdrop-filter: none !important;'), 'zen-library must use native window vibrancy without CSS backdrop-filter');
 assert.ok(css.includes('panel, menupopup {\n  appearance: auto !important;\n  -moz-default-appearance: menupopup !important;'), 'Popovers and menus must use native macOS menupopup vibrancy');
 assert.ok(css.includes('panel::part(content), menupopup {\n  background: color-mix(in srgb, var(--lg-canvas) calc(100% - var(--lg-transparency)), transparent) !important;\n  color: var(--lg-text) !important;\n  backdrop-filter: none !important;'), 'Popovers and menus must not apply CSS backdrop-filter over native macOS vibrancy');
